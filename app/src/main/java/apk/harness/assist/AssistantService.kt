@@ -10,6 +10,7 @@ class AssistantService : VoiceInteractionService() {
         Assistant.service = this
         // The platform keeps this value in memory only, so every onReady sets it.
         setDisabledShowContext(DISABLED_CONTEXT)
+        warmPanel(this)
     }
 
     /** API 34+: a re-show the panel asked for did not happen, which ends its handover as a dismiss. */
