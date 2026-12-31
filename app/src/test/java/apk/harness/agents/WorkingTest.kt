@@ -178,25 +178,31 @@ class WorkingTest {
 
     @Test
     fun `work holds the service and forgets when it rested`() {
-        assertEquals(Hold.Awake to null, holdDecision(working = true, restingSince = 5, now = 100))
+        assertEquals(Hold.Awake to null, holdDecision(working = true, kept = false, restingSince = 5, now = 100))
     }
 
     @Test
     fun `rest shorter than the grace waits out the rest of it`() {
-        assertEquals(Hold.Wait(GRACE_MS) to 100L, holdDecision(working = false, restingSince = null, now = 100))
-        assertEquals(Hold.Wait(GRACE_MS - 4_000) to 100L, holdDecision(false, restingSince = 100, now = 4_100))
+        assertEquals(Hold.Wait(GRACE_MS) to 100L, holdDecision(working = false, kept = false, restingSince = null, now = 100))
+        assertEquals(Hold.Wait(GRACE_MS - 4_000) to 100L, holdDecision(false, false, restingSince = 100, now = 4_100))
+    }
+
+    @Test
+    fun `something kept holds the service without the wake lock and never stops it`() {
+        assertEquals(Hold.Kept to null, holdDecision(false, kept = true, restingSince = 100, now = 100 + GRACE_MS))
+        assertEquals(Hold.Awake to null, holdDecision(true, kept = true, restingSince = null, now = 0))
     }
 
     @Test
     fun `rest as long as the grace stops the service`() {
-        assertEquals(Hold.Stop to 100L, holdDecision(false, restingSince = 100, now = 100 + GRACE_MS))
+        assertEquals(Hold.Stop to 100L, holdDecision(false, false, restingSince = 100, now = 100 + GRACE_MS))
     }
 
     @Test
     fun `work in the grace starts the wait over`() {
-        val (_, since) = holdDecision(false, restingSince = null, now = 0)
-        val (awake, cleared) = holdDecision(true, restingSince = since, now = 5_000)
-        val (wait, _) = holdDecision(false, restingSince = cleared, now = 6_000)
+        val (_, since) = holdDecision(false, false, restingSince = null, now = 0)
+        val (awake, cleared) = holdDecision(true, false, restingSince = since, now = 5_000)
+        val (wait, _) = holdDecision(false, false, restingSince = cleared, now = 6_000)
 
         assertEquals(Hold.Awake, awake)
         assertEquals(Hold.Wait(GRACE_MS), wait)

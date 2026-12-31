@@ -29,6 +29,13 @@ sealed interface Hold {
     /** Something works: stay, and hold the wake lock. */
     data object Awake : Hold
 
+    /**
+     * Nothing works, and something must outlive a cached app: a paused agent,
+     * or one waiting on the operator. Stay in the foreground without the wake
+     * lock, and do not stop.
+     */
+    data object Kept : Hold
+
     /** Nothing works yet not for long enough: count again after [ms]. */
     data class Wait(val ms: Long) : Hold
 
@@ -37,16 +44,18 @@ sealed interface Hold {
 }
 
 /**
- * The service's next step, from whether anything [working] and since when
- * nothing has ([restingSince], null while something works), at [now]. Answers
- * the step and the resting time to keep.
+ * The service's next step, from whether anything [working], whether anything
+ * must be [kept] alive, and since when nothing has worked or been kept
+ * ([restingSince], null while something does), at [now]. Answers the step and
+ * the resting time to keep.
  *
  * A turn busy for a moment, a record read mid-rewrite, and the gap between one
  * turn and the next are shorter than the grace, so none of them stops and
  * restarts the service.
  */
-fun holdDecision(working: Boolean, restingSince: Long?, now: Long): Pair<Hold, Long?> {
+fun holdDecision(working: Boolean, kept: Boolean, restingSince: Long?, now: Long): Pair<Hold, Long?> {
     if (working) return Hold.Awake to null
+    if (kept) return Hold.Kept to null
     val since = restingSince ?: now
     val rested = now - since
     return (if (rested >= GRACE_MS) Hold.Stop else Hold.Wait(GRACE_MS - rested)) to since

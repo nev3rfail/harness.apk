@@ -1,0 +1,115 @@
+package apk.harness.agents
+
+import java.io.File
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+class PauseTest {
+
+    @get:Rule
+    val folder = TemporaryFolder()
+
+    private val id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+
+    private fun process(root: File, pid: Int, pgrp: Int, session: Int) {
+        File(root, "$pid").mkdirs()
+        val fields = listOf(
+            "S", "1", "$pgrp", "$session", "34816", "$pgrp", "0", "0", "0", "0", "0",
+            "0", "0", "0", "0", "20", "0", "1", "0", "0", "0", "0",
+        )
+        File(root, "$pid/stat").writeText("$pid (p) ${fields.joinToString(" ")}\n")
+    }
+
+    private fun record(pid: Int, tag: String = "t") =
+        RunningSession(pid = pid, sessionId = id, status = "busy", tag = tag)
+
+    private val tab = TabIdentity(tag = "t", leader = 10)
+
+    // Signals sent, as (group, stop).
+    private val sent = mutableListOf<Pair<Int, Boolean>>()
+
+    private fun pauses(): Pauses {
+        val proc = folder.newFolder("proc")
+        // The tab's launcher leads its session and group; the agent is in both.
+        process(proc, 10, pgrp = 10, session = 10)
+        process(proc, 20, pgrp = 10, session = 10)
+        // A process with no terminal, in the app's own group.
+        process(proc, 30, pgrp = 396, session = 396)
+        return Pauses(ProcTable(proc)) { group, stop -> sent += group to stop }
+    }
+
+    @Test
+    fun `a force pause stops the agent's group and resume continues it`() {
+        val pauses = pauses()
+
+        assertTrue(pauses.now(tab, listOf(record(20))))
+        assertEquals(listOf(10 to true), sent)
+        assertEquals(setOf("t"), pauses.stopped())
+
+        pauses.resume("t")
+        assertEquals(listOf(10 to true, 10 to false), sent)
+        assertEquals(emptyMap<String, Pause>(), pauses.state.value)
+    }
+
+    @Test
+    fun `a group outside the tab's session is never signalled`() {
+        val pauses = pauses()
+
+        assertFalse(pauses.now(tab, listOf(record(30))))
+        assertEquals(emptyList<Pair<Int, Boolean>>(), sent)
+        assertEquals(emptyMap<String, Pause>(), pauses.state.value)
+    }
+
+    @Test
+    fun `a grace pause waits for the tab to stop working`() {
+        val pauses = pauses()
+        val roster = listOf(record(20))
+        pauses.whenIdle(tab)
+
+        pauses.settle(listOf(tab), working = setOf("t"), roster = roster)
+        assertEquals(emptyList<Pair<Int, Boolean>>(), sent)
+        assertEquals(Pause.WhenIdle, pauses.state.value["t"])
+
+        pauses.settle(listOf(tab), working = emptySet(), roster = roster)
+        assertEquals(listOf(10 to true), sent)
+        assertEquals(Pause.Stopped(setOf(10)), pauses.state.value["t"])
+    }
+
+    @Test
+    fun `resume drops a pending pause without a signal`() {
+        val pauses = pauses()
+        pauses.whenIdle(tab)
+        pauses.resume("t")
+
+        pauses.settle(listOf(tab), working = emptySet(), roster = listOf(record(20)))
+        assertEquals(emptyList<Pair<Int, Boolean>>(), sent)
+    }
+
+    @Test
+    fun `a pending pause with no agent is forgotten`() {
+        val pauses = pauses()
+        pauses.whenIdle(tab)
+
+        pauses.settle(listOf(tab), working = emptySet(), roster = emptyList())
+        assertEquals(emptyMap<String, Pause>(), pauses.state.value)
+    }
+
+    @Test
+    fun `a closed tab is continued and forgotten, a dead agent only forgotten`() {
+        val pauses = pauses()
+        pauses.now(tab, listOf(record(20)))
+
+        pauses.settle(listOf(tab), working = emptySet(), roster = emptyList())
+        assertEquals(listOf(10 to true), sent)
+        assertEquals(emptyMap<String, Pause>(), pauses.state.value)
+
+        pauses.now(tab, listOf(record(20)))
+        pauses.settle(emptyList(), working = emptySet(), roster = listOf(record(20)))
+        assertEquals(listOf(10 to true, 10 to true, 10 to false), sent)
+        assertEquals(emptyMap<String, Pause>(), pauses.state.value)
+    }
+}

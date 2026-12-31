@@ -78,6 +78,13 @@ unset harness_headless HARNESS_HEADLESS_SCRIPT
 # script its own defaults.
 "$HARNESS_HOME/${HARNESS_AGENT_SCRIPT:-agent.sh}" $HARNESS_AGENT_ARGS
 
+# A status above 128 is a signal. Android ends a child process with signal 9
+# when it trims phantom processes or reclaims memory, which the tab would
+# otherwise show only as a shell where the agent was.
+harness_status=$?
+[ "$harness_status" -gt 128 ] && echo "harness: the agent ended on signal $((harness_status - 128))"
+unset harness_status
+
 # The session then belongs to a shell. The wrapper carries termux-exec, so it
 # comes first; bash directly when the wrapper is gone; toybox with no userland.
 if [ -x "$HARNESS_PREFIX/bin/bash" ]; then
