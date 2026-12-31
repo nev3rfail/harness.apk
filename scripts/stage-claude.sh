@@ -99,11 +99,11 @@ verify_loader() {
 }
 
 # The loader carries the prefix inside it -- see the /etc patch below -- and
-# this script's and the program patch's edits, so a cached one is only good for
+# this script's and the loader patch's edits, so a cached one is only good for
 # the prefix and the two files it was built with.
-program_patch=$ROOT/scripts/musl-loader-program.patch
+loader_patch=$ROOT/scripts/musl-loader.patch
 stamp=$CACHE/$MUSL_ARCH/prefix
-build_key="$PREFIX $(cat "$program_patch" "${BASH_SOURCE[0]}" | sha256sum | cut -d' ' -f1)"
+build_key="$PREFIX $(cat "$loader_patch" "${BASH_SOURCE[0]}" | sha256sum | cut -d' ' -f1)"
 cached_loader() {
   [ -f "$CACHE/$MUSL_ARCH/$LOADER" ] && [ "$(cat "$stamp" 2>/dev/null)" = "$build_key" ]
 }
@@ -140,6 +140,8 @@ elif ! cached_loader; then
   # is what makes getaddrinfo work at all, which is the resolver behind fetch.
   sed -i "s|\"/etc/|\"$PREFIX/etc/|g" "$src"/src/network/*.c
 
+  # Two patches in one file.
+  #
   # Run as a command, the loader takes its first argument as the program to
   # load. Claude Code runs its own executable -- the loader, here -- under a
   # tool's name with the tool's flags (`exec -a ugrep <self> -G ...`), and
@@ -148,7 +150,14 @@ elif ! cached_loader; then
   # under, so the executable Claude Code names behaves as Claude Code. Run by a
   # path with that same program first, the loader takes it as the program,
   # which is how a loader without the patch reads it too.
-  patch -p1 -d "$src" < "$program_patch"
+  #
+  # Runtimes inside the binary read /etc through fopen -- c-ares reads
+  # /etc/resolv.conf there, and without one waits out a loopback nameserver on
+  # every query -- and on aarch64 no tracer redirects those opens. fopen reads a
+  # file under /etc from the staged directory when the app stages it there, and
+  # from /etc otherwise.
+  patch -p1 -d "$src" < "$loader_patch"
+  sed -i "s|@STAGED_ETC@|$PREFIX/etc/|" "$src/src/stdio/fopen.c"
 
   # Android grants an app an allowlist of syscalls that omits the legacy calls
   # bionic never makes, and answers the rest with SECCOMP_RET_KILL_PROCESS. musl

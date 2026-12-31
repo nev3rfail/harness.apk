@@ -22,18 +22,21 @@
 # cannot relocate against Claude Code's musl.
 unset LD_PRELOAD
 
-# Bun resolves names through libc for fetch and c-ares for dns. c-ares finds no
-# /etc/resolv.conf where no tracer redirects /etc, falls back to a loopback
-# nameserver nothing answers, and waits out its timeout; a preload names the
-# resolvers instead. Releases after 2.1.246 ignore the flags in BUN_OPTIONS and
-# say so on stderr as they start.
-export BUN_OPTIONS="--preload $HARNESS_ETC/setdns.js"
-
 # The symlink rather than the file it names, so a session started after an
 # update runs the update, and a version the updater removes is never named.
 export HARNESS_LOADER_PROGRAM="$HOME/.local/bin/claude"
 
+# Cross-session messaging binds a socket. Left to choose its own directory,
+# Claude Code accepts one only if every directory above it is private or sticky
+# and owned by the user or root, which nothing under /data/data is: /data/data
+# itself is system's. Given a path, it checks only the socket's own directory.
+# One socket per start, named for this script's pid, which no other running
+# start shares.
+sockets="${TMPDIR:-$HOME}/cc-socks"
+mkdir -p -m 700 "$sockets"
+socket="$sockets/$$.sock"
+
 if [ -n "$HARNESS_SHIM" ]; then
-    exec "$HARNESS_SHIM" "$HARNESS_LOADER" "$HARNESS_LOADER_PROGRAM" "$@"
+    exec "$HARNESS_SHIM" "$HARNESS_LOADER" "$HARNESS_LOADER_PROGRAM" --messaging-socket-path "$socket" "$@"
 fi
-exec "$HARNESS_LOADER" "$HARNESS_LOADER_PROGRAM" "$@"
+exec "$HARNESS_LOADER" "$HARNESS_LOADER_PROGRAM" --messaging-socket-path "$socket" "$@"

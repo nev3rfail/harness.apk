@@ -109,10 +109,12 @@ never reach the PLT, so nothing outside the library can redirect them. The loade
 therefore built with the staged directory compiled in, and the app writes the resolver
 file there. Every channel's application id is the same eleven characters, so the staged
 copy of the loader is retargeted byte for byte at whichever one is running. The `dns`
-module goes through the runtime's own c-ares instead, which a preload the app writes points
-at the resolvers; `BUN_OPTIONS` names the preload. Releases after 2.1.246 ignore the flags in
-`BUN_OPTIONS` and warn as they start; on x86_64 the tracer's `/etc` redirect still answers
-their c-ares, and on aarch64 it finds no resolver file. `fetch` is unaffected.
+module goes through the runtime's own c-ares instead, which reads `/etc/resolv.conf`
+through libc's `fopen`. The loader's `fopen` reads a file under `/etc` from the staged
+directory when the app stages it there, so c-ares finds the same resolvers on every
+release and both architectures. The app also writes `setdns.js`, a preload naming them,
+for an `agent.sh` of the operator's own that still points `BUN_OPTIONS` at it; releases
+after 2.1.246 ignore that variable's flags and warn as they start.
 
 Both loaders carry it, so libc's own opens do not depend on the tracer on either
 architecture. The tracer's `/etc` redirect still covers what the runtime opens outside
@@ -169,8 +171,10 @@ arrives as `HARNESS_*` in the pty environment, so one copy serves every channel.
 - `launcher.sh` assembles the platform and runs `agent.sh`. App-owned, rewritten on every
   install.
 - `agents/claude.sh` starts Claude Code: the musl loader, behind the tracer on x86_64,
-  with `~/.local/bin/claude` as its program, and the `BUN_OPTIONS` preload. It exports
-  `HARNESS_LOADER_PROGRAM` naming that same path, which the loader runs when Claude Code
+  with `~/.local/bin/claude` as its program and a cross-session messaging socket of its
+  own under `$TMPDIR/cc-socks`: left to choose, Claude Code refuses any directory below
+  `/data/data`, which is owned by system. It exports `HARNESS_LOADER_PROGRAM` naming
+  `~/.local/bin/claude`, which the loader runs when Claude Code
   runs its own executable -- the loader, as Claude Code sees it -- under a tool's name
   (`ugrep`, `bfs`, `rg`) or with its own flags: every argument and `argv[0]` pass through.
   Run by a path with that same program first, the loader takes it as the program.
