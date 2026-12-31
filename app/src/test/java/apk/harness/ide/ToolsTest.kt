@@ -1,5 +1,8 @@
 package apk.harness.ide
 
+import apk.harness.chats.Chat
+import apk.harness.chats.ChatList
+import apk.harness.chats.Project
 import apk.harness.intents.IntentOutcome
 import apk.harness.intents.Mode
 import apk.harness.intents.ReceivedIntent
@@ -59,6 +62,16 @@ class ToolsTest {
         locate = { seconds ->
             located += seconds
             location
+        },
+        chatList = {
+            ChatList(
+                projects = listOf(
+                    Project("/p", true, listOf(Chat(SESSION, "fix it", null, 0L, java.io.File("/t")))),
+                ),
+                states = emptyMap(),
+                open = emptySet(),
+                current = null,
+            )
         },
     )
 
@@ -301,6 +314,7 @@ class ToolsTest {
         const val CLEAN_PATH = "/doc.md"
         const val BROKEN_PATH = "/broken.md"
         const val PACKAGE = "org.mozilla.firefox"
+        const val SESSION = "0b6c8a3e-1f2d-4c5b-9a8e-7d6f5e4c3b2a"
 
 
         val CLEAN = """
@@ -324,6 +338,18 @@ class ToolsTest {
             columns = ["name"]
             ```
         """.trimIndent()
+    }
+
+    @Test
+    fun `list_projects_and_chats answers a page of the drawer, and refuses a bad limit`() {
+        val page = JSONObject(call("list_projects_and_chats").text())
+        val chat = page.getJSONArray("projects").getJSONObject(0).getJSONArray("chats").getJSONObject(0)
+        assertEquals(SESSION, chat.getString("session_id"))
+        assertEquals("fix it", chat.getString("title"))
+
+        val refused = call("list_projects_and_chats", JSONObject().put("limit", 0))
+        assertTrue(refused.optBoolean("isError"))
+        assertTrue(refused.text().startsWith("limit"))
     }
 
     @Test
