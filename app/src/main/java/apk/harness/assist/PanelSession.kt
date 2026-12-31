@@ -191,15 +191,21 @@ class PanelSession(context: Context) :
         // The panel a summon of the operator's shows; null for any other show.
         val summoned = current?.takeIf { show == Show.Fresh || show == Show.Listen }
         if (summoned != null) {
-            // The screen text chip starts on; the text this summon delivers is taken with no request.
+            // A summon is a request for the screen's text, which the platform
+            // delivers with it: the chip starts on, and the request ends as a
+            // chip's does, at the text, at the wait, or at the chip turned off.
             summoned.screenText = true
+            summoned.request = ContextRequest(text = true, shot = false)
             val now = SystemClock.uptimeMillis()
-            parked.forEach {
-                if (parkedApplies(it.summon, summon, it.at, now)) it.apply(summoned) else it.file?.delete()
+            val applies = parked.filter { parkedApplies(it.summon, summon, it.at, now) }
+            (parked - applies.toSet()).forEach { it.file?.delete() }
+            if (applies.isNotEmpty()) {
+                summoned.request = null
+                applies.forEach { it.apply(summoned) }
+            } else {
+                main.removeCallbacks(expire)
+                main.postDelayed(expire, CONTEXT_WAIT)
             }
-            // Text that has not come by the wait turns its chip off, as for a request.
-            main.removeCallbacks(summonEnded)
-            main.postDelayed(summonEnded, CONTEXT_WAIT)
         } else parked.forEach { it.file?.delete() }
         visible = true
         registry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
@@ -215,7 +221,6 @@ class PanelSession(context: Context) :
         discardParked()
         val handedOver = handingOver
         main.removeCallbacks(expire)
-        main.removeCallbacks(summonEnded)
         endContext()
         // The lock screen, home, back, the scrim and the close control all end
         // here; a hide the panel made for itself hands the panel over instead.
@@ -312,20 +317,14 @@ class PanelSession(context: Context) :
         }
     }
 
-    /** The wait after a summon; a request opened since then keeps its own. */
-    private val summonEnded = Runnable {
-        val current = state ?: return@Runnable
-        if (current.request?.open != true) current.requestEnded()
-    }
-
     private fun discardParked() {
         early.forEach { it.file?.delete() }
         early.clear()
     }
 
     /**
-     * Whether [delivery] is to be taken: through this summon's open request,
-     * else the structure every summon brings. The platform delivers on every
+     * Whether [delivery] is to be taken: through the panel's open request,
+     * which a summon's show opens for the text. The platform delivers on every
      * summon, and once, right after an install, with context no one asked for.
      * With no panel yet, the structure is parked for the show.
      */

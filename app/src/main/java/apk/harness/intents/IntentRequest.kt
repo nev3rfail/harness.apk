@@ -90,7 +90,7 @@ private fun readRequest(arguments: JSONObject): IntentRequest {
     val modeWord = text(arguments, "mode") ?: Mode.Activity.word
     val mode = Mode.entries.firstOrNull { it.word == modeWord }
         ?: refuse("no such mode: $modeWord. One of: ${Mode.entries.joinToString(", ") { it.word }}.")
-    val data = text(arguments, "data")
+    val data = text(arguments, "data")?.let { notFileUri(it, "data") }
     val dataFile = text(arguments, "data_file")?.let { absolute(it, "data_file") }
     if (data != null && dataFile != null) refuse("data and data_file are two ways to set the data; give one.")
     val component = text(arguments, "component")
@@ -140,6 +140,12 @@ private fun strings(value: Any?, name: String): List<String> = when (value) {
 private fun absolute(path: String, name: String): String =
     if (path.startsWith("/")) path else refuse("$name is an absolute path: $path")
 
+/** A `file://` URI throws on its way out of the app from targetSdk 24; a path goes as a content URI instead. */
+private fun notFileUri(uri: String, name: String): String =
+    if (uri.trimStart().startsWith("file:", ignoreCase = true)) {
+        refuse("$name is a file:// URI, which Android refuses to send; give the path as data_file, or as a file or file_list extra.")
+    } else uri
+
 /** Names and integers, or one of either. */
 private fun flagsOf(value: Any?): Pair<List<String>, Int> {
     val items = when (value) {
@@ -151,8 +157,9 @@ private fun flagsOf(value: Any?): Pair<List<String>, Int> {
     val names = ArrayList<String>()
     for (item in items) when {
         item is String && FLAG_NAME.matches(item) -> names += item
-        else -> bits = bits or ((item as? Number)?.let(::whole)?.toInt() ?: refuse(
-            "a flag is an Intent constant's name, as FLAG_ACTIVITY_CLEAR_TOP, or an integer: $item",
+        // Up to 32 bits, so 0x80000000 is accepted as written.
+        else -> bits = bits or ((item as? Number)?.let(::whole)?.takeIf { it in Int.MIN_VALUE..0xFFFFFFFFL }?.toInt() ?: refuse(
+            "a flag is an Intent constant's name, as FLAG_ACTIVITY_CLEAR_TOP, or a 32-bit integer: $item",
         ))
 
     }
@@ -211,13 +218,13 @@ private fun typed(name: String, spec: JSONObject): Extra {
                 else -> wrong()
             },
         )
-        "uri" -> Extra.UriValue(value as? String ?: wrong())
+        "uri" -> Extra.UriValue(notFileUri(value as? String ?: wrong(), "extras.$name"))
         "file" -> Extra.FileValue(absolute(value as? String ?: wrong(), "extras.$name"))
         "string_array" -> Extra.TextArray(texts())
         "string_list" -> Extra.TextList(texts())
         "int_array" -> Extra.IntArrayValue(longs().map { if (it in Int.MIN_VALUE..Int.MAX_VALUE) it.toInt() else wrong() })
         "long_array" -> Extra.LongArrayValue(longs())
-        "uri_list" -> Extra.UriList(texts())
+        "uri_list" -> Extra.UriList(texts().map { notFileUri(it, "extras.$name") })
         "file_list" -> Extra.FileList(texts().map { absolute(it, "extras.$name") })
         else -> refuse("extras.$name has no type $type. Types: ${TYPES.joinToString(", ")}.")
     }
@@ -233,7 +240,7 @@ private fun whole(value: Number): Long? = when (value) {
     is Int, is Long, is Short, is Byte -> value.toLong()
     is BigInteger -> if (value.bitLength() < 64) value.toLong() else null
     is BigDecimal -> runCatching { value.longValueExact() }.getOrNull()
-    else -> value.toDouble().let { if (it == Math.rint(it) && !it.isInfinite() && it >= Long.MIN_VALUE && it <= Long.MAX_VALUE) it.toLong() else null }
+    else -> value.toDouble().let { if (it == Math.rint(it) && !it.isInfinite() && it >= -9.223372036854775807E18 && it < 9.223372036854775807E18) it.toLong() else null }
 }
 
 private fun refuse(reason: String): Nothing = throw IntentRefusal(reason)
@@ -265,13 +272,13 @@ data class Content(
 
 /** What became of a sent intent. */
 sealed interface IntentOutcome {
-    /** Started; [what] names the app or the component. */
-    data class Started(val what: String) : IntentOutcome
+    /** Started; [what] names the app or the component. [unseen]: an activity started while the app was not on screen. */
+    data class Started(val what: String, val unseen: Boolean = false) : IntentOutcome
     data object NoHandler : IntentOutcome
     data class Failed(val reason: String) : IntentOutcome
     /** The activity that waits for the result never came up. */
     data object NotShown : IntentOutcome
-    data class TimedOut(val seconds: Int) : IntentOutcome
+    data class TimedOut(val seconds: Int, val broadcast: Boolean = false) : IntentOutcome
     data class Replied(val reply: IntentReply) : IntentOutcome
     data class Broadcast(val code: Int, val data: String?, val extras: Map<String, Any?>) : IntentOutcome
 }
@@ -279,17 +286,23 @@ sealed interface IntentOutcome {
 const val RESULT_OK = -1
 const val RESULT_CANCELED = 0
 
+const val UNSEEN = ". The app was not on screen: from Android 10 a start from the background is dropped " +
+    "unless the app is the phone's assistant, so it may not have opened."
+
 const val CANCELED_NOTE = "Canceled with nothing returned: the operator backed out, or the app gives no result to this intent."
 
 /** The answer's text, and whether it is an error. */
 fun answerOf(outcome: IntentOutcome): Pair<String, Boolean> = when (outcome) {
-    is IntentOutcome.Started -> "Started ${outcome.what}" to false
+    is IntentOutcome.Started -> "Started ${outcome.what}" + (if (outcome.unseen) UNSEEN else "") to false
     IntentOutcome.NoHandler -> "Nothing on this device handles that intent." to true
     is IntentOutcome.Failed -> outcome.reason to true
-    IntentOutcome.NotShown -> ("The activity that waits for the result did not come up: from Android 10 an app " +
-        "starts activities from the background only while it is on screen or is the phone's assistant.") to true
-    is IntentOutcome.TimedOut -> ("No result within ${outcome.seconds} s. The app may still be open; " +
-        "a result it gives later is dropped.") to true
+    IntentOutcome.NotShown -> ("The activity that waits for the result did not come up within 5 s: the start was " +
+        "blocked or delayed. From Android 10 an app starts activities from the background only while it is on " +
+        "screen or is the phone's assistant.") to true
+    is IntentOutcome.TimedOut ->
+        if (outcome.broadcast) "No receiver finished the broadcast within ${outcome.seconds} s." to true
+        else ("No result within ${outcome.seconds} s. The app may still be open; " +
+            "a result it gives later is dropped.") to true
     is IntentOutcome.Replied -> replyJson(outcome.reply).toString(2) to false
     is IntentOutcome.Broadcast -> JSONObject()
         .put("result_code", outcome.code)

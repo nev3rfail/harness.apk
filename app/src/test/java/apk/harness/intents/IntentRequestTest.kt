@@ -137,6 +137,13 @@ class IntentRequestTest {
     }
 
     @Test
+    fun `a file URI is refused with the field that sends a path`() {
+        assertTrue("data_file" in refusal("""{"data":"file:///sdcard/a.pdf"}"""))
+        assertTrue("extras.u" in refusal("""{"extras":{"u":{"type":"uri","value":"FILE:///a"}}}"""))
+        assertTrue("extras.u" in refusal("""{"extras":{"u":{"type":"uri_list","value":["content://a/1","file:///a"]}}}"""))
+    }
+
+    @Test
     fun `data and a data file together are refused`() {
         assertTrue("give one" in refusal("""{"data":"https://a","data_file":"/a"}"""))
     }
@@ -152,6 +159,8 @@ class IntentRequestTest {
         assertEquals(listOf("FLAG_ACTIVITY_NO_HISTORY"), parse("""{"flags":"FLAG_ACTIVITY_NO_HISTORY"}""").flagNames)
         assertEquals(0x10000000 or 4, parse("""{"flags":[268435456,4]}""").flagBits)
         assertTrue("FLAG_ACTIVITY_CLEAR_TOP" in refusal("""{"flags":["clear top"]}"""))
+        assertEquals(Int.MIN_VALUE, parse("""{"flags":[2147483648]}""").flagBits)
+        assertTrue("32-bit" in refusal("""{"flags":[4294967296]}"""))
     }
 
     @Test

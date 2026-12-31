@@ -236,14 +236,17 @@ class PanelState(val sessionId: String = UUID.randomUUID().toString()) {
 
     /** A chip asks for this summon's screen context. A selected chip is turned off, with what it attached. */
     fun chip(host: PanelHost, text: Boolean, shot: Boolean) {
+        // Off, and the open request no longer asks for it, so nothing late turns it on again.
         if (text && screenText) {
             screenText = false
             attachments = attachments.filterNot { it is Attachment.ScreenText }
+            request = request?.copy(text = false)
             return
         }
         if (shot && screenshot) {
             screenshot = false
             attachments = dropScreenshot()
+            request = request?.copy(shot = false)
             return
         }
         nothingCame = false
@@ -258,16 +261,13 @@ class PanelState(val sessionId: String = UUID.randomUUID().toString()) {
     }
 
     /**
-     * Whether [delivery] is taken, and whether it closed the open request.
-     * While a request is open it alone decides, so a chip turned off stays off;
-     * with none, the screen's text is taken, as every summon brings it, and a
-     * screenshot is not.
+     * Whether [delivery] is taken, and whether it closed the open request. The
+     * open request alone decides, so a chip turned off stays off.
      */
     fun takeDelivery(delivery: Delivery): ContextOutcome {
-        val open = request?.open == true
         val (next, outcome) = deliver(request, delivery)
         request = next
-        return outcome.copy(take = outcome.take || (!open && delivery == Delivery.Structure))
+        return outcome
     }
 
     /** The request closed by its wait: a chip it left with nothing attached goes off. */
@@ -285,8 +285,8 @@ class PanelState(val sessionId: String = UUID.randomUUID().toString()) {
     /** An attachment's remove control: it leaves the next message with its file, and a screen one turns its chip off. */
     fun remove(attachment: Attachment) {
         when (attachment) {
-            is Attachment.ScreenText -> screenText = false
-            is Attachment.Screenshot -> { screenshot = false; attachment.file.delete() }
+            is Attachment.ScreenText -> { screenText = false; request = request?.copy(text = false) }
+            is Attachment.Screenshot -> { screenshot = false; request = request?.copy(shot = false); attachment.file.delete() }
             is Attachment.Image -> attachment.file.delete()
             is Attachment.Document -> attachment.file.delete()
         }

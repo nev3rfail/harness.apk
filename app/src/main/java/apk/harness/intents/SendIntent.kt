@@ -1,6 +1,7 @@
 package apk.harness.intents
 
 import android.app.Activity
+import android.app.ActivityManager
 import android.content.ActivityNotFoundException
 import android.content.BroadcastReceiver
 import android.content.ClipData
@@ -16,6 +17,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.OpenableColumns
+import android.view.WindowManager
 import androidx.core.content.FileProvider
 import androidx.core.content.IntentCompat
 import java.io.File
@@ -39,8 +41,12 @@ suspend fun send(context: Context, request: IntentRequest, replies: File): Inten
         Mode.Activity -> startActivity(context, built.intent, request.chooser)
         Mode.ActivityResult -> startForResult(context, built.intent, request, File(replies, UUID.randomUUID().toString()))
         Mode.Broadcast -> {
-            grantNamed(context, built, request)
-            broadcast(context, built.intent, request.timeoutSeconds, replies)
+            val revoke = grantNamed(context, built, request)
+            try {
+                broadcast(context, built.intent, request.timeoutSeconds, replies)
+            } finally {
+                revoke()
+            }
         }
         Mode.Service, Mode.ForegroundService -> {
             grantNamed(context, built, request)
@@ -64,13 +70,24 @@ suspend fun send(context: Context, request: IntentRequest, replies: File): Inten
 } catch (state: IllegalStateException) {
     // A service of an app in the background, from Android 8.
     IntentOutcome.Failed("the system refused it: ${state.message}")
+} catch (other: RuntimeException) {
+    // An extra too large for a transaction, and whatever else the platform
+    // throws; the call answers rather than leaving the agent waiting.
+    IntentOutcome.Failed("that intent was not sent: $other")
 }
 
 /** A request as an [Intent], with the content URIs of the files it carries. */
 private class Built(val intent: Intent, val uris: List<Uri>)
 
 private fun build(context: Context, request: IntentRequest): Built {
-    for (path in request.files) if (!File(path).canRead()) throw IntentRefusal("this app cannot read $path")
+    for (path in request.files) {
+        val file = File(path)
+        // With a write grant the file may be one to be written, as a camera's output.
+        if (request.grantWrite && !file.exists() && file.parentFile?.canWrite() == true) {
+            runCatching { file.createNewFile() }
+        }
+        if (!file.isFile || !file.canRead()) throw IntentRefusal("this app cannot read the file $path")
+    }
     val uris = request.files.distinct().associateWith {
         FileProvider.getUriForFile(context, "${context.packageName}.files", File(it))
     }
@@ -121,11 +138,23 @@ private fun flag(name: String): Int =
     runCatching { Intent::class.java.getField(name).getInt(null) }.getOrNull()
         ?: throw IntentRefusal("Intent has no flag $name")
 
-/** A broadcast or a service aimed at a package gets each file granted to it by name as well. */
-private fun grantNamed(context: Context, built: Built, request: IntentRequest) {
-    val target = request.packageName ?: request.component?.substringBefore('/') ?: return
+/**
+ * A broadcast or a service aimed at a package gets each file granted to it by
+ * name as well, since a receiver gets no grant from the intent's flags. Such a
+ * grant lasts until it is revoked or the phone restarts: a broadcast revokes it
+ * through what this returns once it has ended; a service, whose end the app
+ * never learns, keeps it.
+ */
+private fun grantNamed(context: Context, built: Built, request: IntentRequest): () -> Unit {
+    val target = request.packageName ?: request.component?.substringBefore('/') ?: return {}
     val mode = Intent.FLAG_GRANT_READ_URI_PERMISSION or if (request.grantWrite) Intent.FLAG_GRANT_WRITE_URI_PERMISSION else 0
     built.uris.forEach { context.grantUriPermission(target, it, mode) }
+    return {
+        built.uris.forEach {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.revokeUriPermission(target, it, mode)
+            else context.revokeUriPermission(it, mode)
+        }
+    }
 }
 
 /** What would take [intent], as its label and package; the system's own picker when several would. */
@@ -140,8 +169,12 @@ private fun startActivity(context: Context, intent: Intent, chooser: Boolean): I
     val what = if (chooser) "the chooser" else resolved(context, intent) ?: return IntentOutcome.NoHandler
     val start = if (chooser) Intent.createChooser(intent, null) else intent
     context.startActivity(start.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-    return IntentOutcome.Started(what)
+    return IntentOutcome.Started(what, unseen = !onScreen())
 }
+
+/** Whether the app's process is in the foreground, where its activity starts are not dropped. */
+private fun onScreen(): Boolean = ActivityManager.RunningAppProcessInfo().also { ActivityManager.getMyMemoryState(it) }
+    .importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
 
 /**
  * Starts [ResultActivity], which starts [intent] for a result and hands the
@@ -161,9 +194,14 @@ private suspend fun startForResult(context: Context, intent: Intent, request: In
             Intent(context, ResultActivity::class.java)
                 .putExtra(ResultActivity.ID, id)
                 .putExtra(ResultActivity.TARGET, target)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                // A task of its own every time: with one equal intent already the
+                // root of an earlier call's task, that task would come forward instead.
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK),
         )
-        withTimeoutOrNull(SHOWN_WAIT) { waiter.shown.await() } ?: return IntentOutcome.NotShown
+        // Given up on only if the activity has not claimed the call by then.
+        val shown = withTimeoutOrNull(SHOWN_WAIT) { waiter.shown.await() } != null ||
+            !waiter.shown.completeExceptionally(CancellationException("not shown"))
+        if (!shown) return IntentOutcome.NotShown
         return withTimeoutOrNull(request.timeoutSeconds * 1000L) { waiter.answer.await() }
             ?: IntentOutcome.TimedOut(request.timeoutSeconds)
     } finally {
@@ -184,7 +222,7 @@ private suspend fun broadcast(context: Context, intent: Intent, timeoutSeconds: 
             }
             context.sendOrderedBroadcast(intent, null, last, Handler(Looper.getMainLooper()), 0, null, null)
         }
-    } ?: IntentOutcome.TimedOut(timeoutSeconds)
+    } ?: IntentOutcome.TimedOut(timeoutSeconds, broadcast = true)
 
 /**
  * A bundle's values as [jsonValue] takes them: a bundle as a map, a URI and an
@@ -292,8 +330,8 @@ class ResultActivity : Activity() {
         super.onCreate(savedInstanceState)
         // A recreation keeps the request in flight; its result comes to this instance.
         if (savedInstanceState != null) return
-        val waiter = waiter ?: return finish()
-        waiter.shown.complete(Unit)
+        // A call that has stopped waiting for this activity is not started.
+        val waiter = waiter?.takeIf { it.shown.complete(Unit) } ?: return finish()
         val target = IntentCompat.getParcelableExtra(intent, TARGET, Intent::class.java)
         try {
             startActivityForResult(target, REQUEST)
@@ -303,12 +341,18 @@ class ResultActivity : Activity() {
         } catch (refused: SecurityException) {
             waiter.answer.complete(IntentOutcome.Failed("the system refused it: ${refused.message}"))
             finish()
+        } catch (other: RuntimeException) {
+            // Thrown on the main thread, it would end the app's process.
+            waiter.answer.complete(IntentOutcome.Failed("that intent was not sent: $other"))
+            finish()
         }
     }
 
     override fun onActivityResult(
 requestCode: Int, resultCode: Int, data: Intent?) {
         val waiter = waiter ?: return finish()
+        // While the reply is read this window is on top and invisible; touches pass through it.
+        window.addFlags(WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE)
         // Read before the finish, which ends the grant that came with the result.
         thread {
             val reply = runCatching { replyOf(this, resultCode, data, waiter.directory) }

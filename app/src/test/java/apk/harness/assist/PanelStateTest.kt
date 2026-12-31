@@ -138,9 +138,20 @@ class PanelStateTest {
     }
 
     @Test
-    fun `with no open request the screen text is taken and a screenshot is not`() {
-        assertTrue(PanelState().takeDelivery(Delivery.Structure).take)
+    fun `with no open request nothing is taken`() {
+        assertFalse(PanelState().takeDelivery(Delivery.Structure).take)
         assertFalse(PanelState().takeDelivery(Delivery.Screenshot).take)
+    }
+
+    @Test
+    fun `screen text turned off during the summon's request is not taken when it comes`() {
+        val state = PanelState()
+        state.screenText = true
+        state.request = ContextRequest(text = true, shot = false)
+        state.chip(host, text = true, shot = false)
+        assertFalse(state.screenText)
+        assertFalse(state.takeDelivery(Delivery.Structure).take)
+        assertEquals(0, asked)
     }
 
     @Test

@@ -124,7 +124,10 @@ class Tools(
                 "data URI, extras and clip data as JSON, with every content:// URI in it " +
                 "copied to a file under \$TMPDIR/send_intent and its rows queried. Files are " +
                 "any absolute path this app can read; they go out as content:// URIs with a " +
-                "read grant. Nothing is shown to the operator first.",
+                "read grant (to a broadcast or service only when package or component names " +
+                "it; a service keeps the grant until the phone restarts). Nothing is shown to " +
+                "the operator first. An activity started while this app is not on screen may " +
+                "be dropped by Android 10 and later; the answer says when the app was not on screen.",
             JSONObject()
                 .put("mode", string(
                     "activity (default; answers what took it), activity_result (waits for the " +
@@ -132,7 +135,7 @@ class Tools(
                         "extras the receivers left), service, foreground_service."
                 ))
                 .put("action", string("The action, as android.intent.action.VIEW."))
-                .put("data", string("The data URI."))
+                .put("data", string("The data URI. Not file://, which Android refuses to send: use data_file."))
                 .put("data_file", string(
                     "An absolute path sent as the data, as a content:// URI with a grant. Not with data."
                 ))
@@ -151,7 +154,7 @@ class Tools(
                     .put("type", "object")
                     .put("description",
                         "Name to value. A string, boolean, whole number (int, or long past " +
-                            "int's range), other number (double) or array of strings " +
+                            "int's range; 2.0 counts as whole), other number (double) or array of strings " +
                             "(String[]) is sent as that type. Anything else is " +
                             "{\"type\": T, \"value\": V}, T one of string, int, long, float, " +
                             "double, boolean, uri, file, string_array, string_list, " +
@@ -161,7 +164,8 @@ class Tools(
                 .put("chooser", JSONObject().put("type", "boolean").put("description",
                     "Send an activity through the system chooser, the share sheet for a SEND."))
                 .put("grant_write", JSONObject().put("type", "boolean").put("description",
-                    "Grant write as well as read on the files, as for a camera's EXTRA_OUTPUT."))
+                    "Grant write as well as read on the files, as for a camera's EXTRA_OUTPUT; " +
+                        "a file that does not exist yet is created empty when its directory is writable."))
                 .put("timeout_seconds", number(
                     "How long activity_result and broadcast wait, 1 to 3600; default 120."
                 )),

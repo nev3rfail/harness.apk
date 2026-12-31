@@ -176,10 +176,13 @@
 
         <!-- send_intent: an activity started for a result, in a task of its
              own, that hands the result to the waiting tool call and finishes.
-             Translucent, so the app it starts is all that is seen. -->
+             Translucent, so the app it starts is all that is seen. The app
+             runs in this activity's task, which stays in Recents while it is
+             open, so a pick left halfway can be gone back to, and leaves
+             Recents when it finishes. -->
         <activity
             android:name=".intents.ResultActivity"
-            android:excludeFromRecents="true"
+            android:autoRemoveFromRecents="true"
             android:exported="false"
             android:taskAffinity=""
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
@@ -187,8 +190,10 @@
         <!-- A file sent to another app cannot travel as a path: an app-private
              directory is unreadable to every other uid, and a file:// URI throws
              from targetSdk 24 up. send_intent sends any file the app can read as
-             a URI of this provider, with a grant that lasts as long as what it
-             started. -->
+             a URI of this provider. The grant on an activity lasts as long as
+             what it started; one given to a named broadcast receiver is revoked
+             when the broadcast ends, and one given to a named service lasts
+             until the phone restarts. -->
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.files"
