@@ -17,6 +17,7 @@ import android.util.Log
 import android.view.Choreographer
 import android.view.KeyEvent
 import android.view.View
+import android.view.ViewTreeObserver
 import android.view.WindowManager
 import android.service.voice.VoiceInteractionSession
 import androidx.annotation.RequiresApi
@@ -71,9 +72,16 @@ class PanelSession(context: Context) :
     /** What a summon delivered before its show made the panel, applied to it at that show. */
     private val early = ArrayList<Parked>()
 
-    /** When a summon's show came, while its first draw is still to be logged; 0 otherwise. */
+    /** When a Fresh show came, while its first frame is still to be logged; 0 otherwise. */
     private var summonedAt = 0L
-    private var drawLogged = false
+
+    /** Logs the first frame after a Fresh show, once that frame's draw pass has run. */
+    private val firstDraw = ViewTreeObserver.OnDrawListener {
+        val since = summonedAt
+        if (since == 0L) return@OnDrawListener
+        summonedAt = 0L
+        main.post { Log.i(TAG, "first frame drawn ${SystemClock.uptimeMillis() - since} ms after the summon's show") }
+    }
 
     /** The panel whose mic request MicActivity is answering. */
     private var micAsker: PanelState? = null
@@ -129,20 +137,15 @@ class PanelSession(context: Context) :
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnLifecycleDestroyed(this@PanelSession))
             setContent { HarnessTheme { state?.let { AskPanel(it, this@PanelSession) } } }
             addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
-                // The window's own observer, which exists from the attach.
+                // On the observer of the window this attach is to, which exists from the attach.
                 override fun onViewAttachedToWindow(view: View) {
-                    if (drawLogged) return
-                    drawLogged = true
-                    view.viewTreeObserver.addOnDrawListener {
-                        if (summonedAt == 0L) return@addOnDrawListener
-                        Log.i(TAG, "first draw ${SystemClock.uptimeMillis() - summonedAt} ms after the summon's show")
-                        summonedAt = 0L
-                    }
+                    view.viewTreeObserver.addOnDrawListener(firstDraw)
                 }
 
                 // A window removed while the session is shown ends with no onHide;
                 // that is a dismiss, made here since the hide may never reach onHide.
                 override fun onViewDetachedFromWindow(view: View) {
+                    view.viewTreeObserver.removeOnDrawListener(firstDraw)
                     if (!visible) return
                     Log.i(TAG, "the window went while shown")
                     drop()
@@ -206,7 +209,7 @@ class PanelSession(context: Context) :
         early.clear()
         // The panel a summon of the operator's shows; null for any other show.
         val summoned = current?.takeIf { show == Show.Fresh || show == Show.Listen }
-        if (summoned != null) summonedAt = SystemClock.uptimeMillis()
+        if (show == Show.Fresh) summonedAt = SystemClock.uptimeMillis()
         if (summoned != null) {
             // A summon is a request for the screen's text, which the platform
             // delivers with it: the chip starts on, and the request ends as a
@@ -236,6 +239,8 @@ class PanelSession(context: Context) :
     override fun onHide() {
         Log.i(TAG, "hide")
         visible = false
+        // A show hidden before its first frame logs nothing.
+        summonedAt = 0L
         summon++
         discardParked()
         val handedOver = handingOver
