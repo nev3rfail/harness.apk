@@ -10,8 +10,8 @@ import org.json.JSONObject
  * refusal is a sentence the agent can act on, decided before an `Intent` exists.
  */
 
-/** How the intent goes out. */
-enum class Mode(val word: String) {
+/** How the intent goes out, or, for [reads], which broadcast is read. */
+enum class Mode(val word: String, val reads: Boolean = false) {
     Activity("activity"),
     /** Started for a result, which the call waits for. */
     ActivityResult("activity_result"),
@@ -19,6 +19,10 @@ enum class Mode(val word: String) {
     Broadcast("broadcast"),
     Service("service"),
     ForegroundService("foreground_service"),
+    /** The last broadcast the system keeps for the filter, answered at once. */
+    Sticky("sticky", reads = true),
+    /** The next broadcast matching the filter, waited for. */
+    Receive("receive", reads = true),
 }
 
 /** A typed extra, as `am start`'s `--es`, `--ei` and the rest spell them. */
@@ -52,6 +56,8 @@ data class IntentRequest(
     val dataFile: String? = null,
     val type: String? = null,
     val categories: List<String> = emptyList(),
+    /** A reading mode's filter scheme, as `package`. */
+    val dataScheme: String? = null,
     val packageName: String? = null,
     /** `package/class`, the class absolute or starting with `.`. */
     val component: String? = null,
@@ -107,13 +113,14 @@ private fun readRequest(arguments: JSONObject): IntentRequest {
             ?: refuse("timeout_seconds is a whole number from 1 to $MAX_TIMEOUT_SECONDS: $given")
         else -> refuse("timeout_seconds is a whole number from 1 to $MAX_TIMEOUT_SECONDS: $given")
     }
-    return IntentRequest(
+    val request = IntentRequest(
         mode = mode,
         action = text(arguments, "action"),
         data = data,
         dataFile = dataFile,
         type = text(arguments, "type"),
         categories = strings(arguments.opt("categories"), "categories"),
+        dataScheme = text(arguments, "data_scheme"),
         packageName = text(arguments, "package"),
         component = component,
         flagNames = names,
@@ -123,6 +130,27 @@ private fun readRequest(arguments: JSONObject): IntentRequest {
         grantWrite = arguments.optBoolean("grant_write"),
         timeoutSeconds = timeout,
     )
+    if (!mode.reads) {
+        if (request.dataScheme != null) refuse("data_scheme filters a broadcast read in mode sticky or receive; a sent intent's data is data.")
+        return request
+    }
+    if (request.action == null) refuse("mode ${mode.word} needs the action of the broadcast to read.")
+    val sending = listOfNotNull(
+        "data".takeIf { request.data != null },
+        "data_file".takeIf { request.dataFile != null },
+        "type".takeIf { request.type != null },
+        "package".takeIf { request.packageName != null },
+        "component".takeIf { request.component != null },
+        "flags".takeIf { request.flagNames.isNotEmpty() || request.flagBits != 0 },
+        "extras".takeIf { request.extras.isNotEmpty() },
+        "chooser".takeIf { request.chooser },
+        "grant_write".takeIf { request.grantWrite },
+    )
+    if (sending.isNotEmpty()) refuse(
+        "${sending.joinToString(", ")} only go out with a sent intent; mode ${mode.word} reads a broadcast " +
+            "by action, categories and data_scheme.",
+    )
+    return request
 }
 
 private fun text(arguments: JSONObject, name: String): String? = when (val value = arguments.opt(name)) {
@@ -281,7 +309,21 @@ sealed interface IntentOutcome {
     data class TimedOut(val seconds: Int, val broadcast: Boolean = false) : IntentOutcome
     data class Replied(val reply: IntentReply) : IntentOutcome
     data class Broadcast(val code: Int, val data: String?, val extras: Map<String, Any?>) : IntentOutcome
+    /** A broadcast read by mode sticky or receive. */
+    data class Received(val intent: ReceivedIntent) : IntentOutcome
+    /** Nothing kept for a sticky read of [action]. */
+    data class NoSticky(val action: String) : IntentOutcome
+    /** Nothing for [action] within the receive's [seconds]. */
+    data class NothingReceived(val action: String, val seconds: Int) : IntentOutcome
 }
+
+/** A broadcast that was read, in plain values; [extras] as [jsonValue] takes them. */
+data class ReceivedIntent(
+    val action: String? = null,
+    val data: String? = null,
+    val categories: List<String> = emptyList(),
+    val extras: Map<String, Any?> = emptyMap(),
+)
 
 const val RESULT_OK = -1
 const val RESULT_CANCELED = 0
@@ -309,7 +351,19 @@ fun answerOf(outcome: IntentOutcome): Pair<String, Boolean> = when (outcome) {
         .putOpt("result_data", outcome.data)
         .put("result_extras", jsonValue(outcome.extras))
         .toString(2) to false
+    is IntentOutcome.Received -> receivedJson(outcome.intent).toString(2) to false
+    is IntentOutcome.NoSticky -> ("No sticky broadcast is kept for ${outcome.action}: it is not sticky, or nothing has " +
+        "sent it since the phone started, or the kept one does not match categories or data_scheme (a broadcast " +
+        "with data matches only its data_scheme). Mode receive waits for the next one.") to true
+    is IntentOutcome.NothingReceived -> ("No ${outcome.action} broadcast within ${outcome.seconds} s. A broadcast " +
+        "with data, as package:<name> for a package event, matches only when data_scheme names its scheme.") to true
 }
+
+fun receivedJson(intent: ReceivedIntent): JSONObject = JSONObject()
+    .putOpt("action", intent.action)
+    .putOpt("data", intent.data)
+    .apply { if (intent.categories.isNotEmpty()) put("categories", JSONArray(intent.categories)) }
+    .put("extras", jsonValue(intent.extras))
 
 fun replyJson(reply: IntentReply): JSONObject {
     val json = JSONObject().put(

@@ -50,6 +50,19 @@ Reach for these instead of printing something the terminal renders badly:
   URI copied to a file under `$TMPDIR/send_intent/` and its rows queried. Files
   are any absolute path this app can read; they go out as `content://` URIs with
   a read grant. Nothing is shown to the operator first.
+  `send_intent` also reads broadcasts, which `am` cannot: `sticky` answers the
+  current value of a sticky system broadcast at once, and `receive` waits up to
+  `timeout_seconds` for the next broadcast for an action (`data_scheme`
+  `package` for package events, whose data is `package:<name>`; a broadcast
+  with data matches only with its scheme given). Both take only `action`,
+  `categories` (the broadcast's own, exactly) and `data_scheme` (and
+  `timeout_seconds` for `receive`), and answer the intent's action, data,
+  categories and typed extras as JSON. The battery:
+  `{"mode":"sticky","action":"android.intent.action.BATTERY_CHANGED"}`; the
+  percentage is `level * 100 / scale`; `status` is 1 unknown, 2 charging, 3
+  discharging, 4 not charging, 5 full; `plugged` is 0 on battery, 1 AC, 2 USB,
+  4 wireless, 8 dock; `temperature` is in tenths of a degree. Sending
+  `BATTERY_CHANGED` is refused: only the system sends it.
 - `notify_operator` raises a notification on the phone asking the operator to come
   back to this conversation, and tapping it opens this chat. It is for the case
   where nobody is holding the phone: you need a decision, a credential or an
@@ -84,7 +97,8 @@ These fail quietly or confusingly rather than with a clear error.
    `xdg-open` does not exist and `am start` is refused inside the app sandbox.
    Print a URL and it becomes a hyperlink the operator taps -- the cheapest
    route. `send_intent` is everything else: a file to another app, a settings
-   screen, a mail, another app to the front, a pick that answers back.
+   screen, a mail, another app to the front, a pick that answers back, the
+   battery level, a broadcast waited for.
 4. **You cannot be executed directly.** The binary is musl and its loader is
    not at `/lib`, so `~/.local/bin/claude` fails to start by path. `claude` on
    `PATH` is `~/agents/claude.sh`, which runs it under the loader; Claude Code's

@@ -1,6 +1,8 @@
 package apk.harness.ide
 
 import apk.harness.intents.IntentOutcome
+import apk.harness.intents.Mode
+import apk.harness.intents.ReceivedIntent
 import apk.harness.intents.IntentRequest
 import apk.harness.ui.Rendered
 import kotlinx.coroutines.runBlocking
@@ -250,11 +252,32 @@ class ToolsTest {
     }
 
     @Test
+    fun `a sticky broadcast comes back as JSON`() {
+        outcome = IntentOutcome.Received(ReceivedIntent(action = battery, extras = mapOf("level" to 87)))
+
+        val result = call("send_intent", JSONObject().put("mode", "sticky").put("action", battery))
+
+        assertEquals(listOf(IntentRequest(mode = Mode.Sticky, action = battery)), sent)
+        assertFalse(result.optBoolean("isError"))
+        assertEquals(87, JSONObject(result.text()).getJSONObject("extras").getInt("level"))
+    }
+
+    @Test
+    fun `send_intent's description finds it for reading the battery`() {
+        val description = tools.panelDefinitions().let { all ->
+            (0 until all.length()).map { all.getJSONObject(it) }.first { it.getString("name") == "send_intent" }
+        }.getString("description")
+        for (word in listOf("battery", "broadcast", "receive", "sticky")) assertTrue(word, word in description)
+    }
+
+    @Test
     fun `nothing to take it is an error`() {
         outcome = IntentOutcome.NoHandler
 
         assertTrue(call("send_intent", JSONObject().put("action", "nothing.handles.this")).optBoolean("isError"))
     }
+
+    private val battery = "android.intent.action.BATTERY_CHANGED"
 
     private fun message(text: String) = JSONObject().put("message", text)
 
