@@ -266,7 +266,7 @@ class MainActivity : ComponentActivity() {
             callOperator = ::askOperator,
             // The permission prompt and the fix need a Context; what the
             // answer says is decided in `apk.harness.location`.
-            locate = { seconds -> locate(this, seconds) },
+            locate = { seconds -> locate(applicationContext, seconds) },
         )
 
         // The panels the agent chooses for itself travel the other way in, as a

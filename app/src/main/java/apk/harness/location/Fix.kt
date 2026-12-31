@@ -66,7 +66,8 @@ fun locationAnswerOf(outcome: LocationOutcome): Pair<String, Boolean> = when (ou
         "{\"action\":\"android.settings.APPLICATION_DETAILS_SETTINGS\",\"data\":\"package:${outcome.packageName}\"} " +
         "and ask the operator to allow Location, then call again.") to true
     LocationOutcome.NotShown -> ("The location permission is not granted, and its prompt did not come up within 5 s: " +
-        "from Android 10 an app starts activities only while it is on screen. Ask the operator to open the app, " +
+        "from Android 10 an app starts activities only while it is on screen or is the phone's assistant. Ask the " +
+        "operator to open the app, " +
         "then call again.") to true
     LocationOutcome.Unanswered -> ("The operator left the location prompt without answering. " +
         "Call again to ask once more.") to true

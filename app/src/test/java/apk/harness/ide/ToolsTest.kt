@@ -27,12 +27,13 @@ class ToolsTest {
     /** Every request that was sent, so a refused one can be shown not to. */
     private val sent = mutableListOf<IntentRequest>()
 
-    /** What the device answers a send with. */
     /** Every timeout get_location reached the lambda with. */
     private val located = mutableListOf<Int>()
 
+    /** What the device answers get_location with. */
     private var location: LocationOutcome = LocationOutcome.Off
 
+    /** What the device answers a send with. */
     private var outcome: IntentOutcome = IntentOutcome.Started("Firefox (org.mozilla.firefox)")
 
     /** Every ask that reached the lambda: the chat it named, and the text it carried. */
@@ -338,13 +339,23 @@ class ToolsTest {
 
     @Test
     fun `get_location says what to do as an error, and refuses a bad timeout unasked`() {
+        val errors = listOf(
+            LocationOutcome.Off,
+            LocationOutcome.Denied("dev.harness"),
+            LocationOutcome.NotShown,
+            LocationOutcome.Unanswered,
+            LocationOutcome.NoFix(30),
+        )
+        for (error in errors) {
+            location = error
+            assertTrue(error.toString(), call("get_location").optBoolean("isError"))
+        }
         location = LocationOutcome.Off
-        val off = call("get_location")
-        assertTrue(off.optBoolean("isError"))
-        assertTrue(off.text().startsWith("Location is off"))
+        assertTrue(call("get_location").text().startsWith("Location is off"))
+        located.clear()
 
         val refused = call("get_location", JSONObject().put("timeout_seconds", 0))
         assertTrue(refused.optBoolean("isError"))
-        assertEquals(listOf(30), located)
+        assertEquals(emptyList<Int>(), located)
     }
 }

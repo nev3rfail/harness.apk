@@ -1,17 +1,20 @@
 package apk.harness.location
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.location.Location
 import android.location.LocationManager
 import android.os.Bundle
-import android.os.CancellationSignal
 import android.os.SystemClock
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.location.LocationListenerCompat
 import androidx.core.location.LocationManagerCompat
+import androidx.core.location.LocationRequestCompat
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.resume
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -36,11 +39,19 @@ suspend fun locate(context: Context, timeoutSeconds: Int): LocationOutcome {
     if (!LocationManagerCompat.isLocationEnabled(manager)) return LocationOutcome.Off
     val providers = providersToAsk(manager.getProviders(true))
     val current = withTimeoutOrNull(timeoutSeconds * 1000L) { firstFix(manager, providers) }
-    val lastKnown = manager.allProviders.mapNotNull { provider ->
-        // Refused for a provider the permission held does not cover.
-        try { manager.getLastKnownLocation(provider)?.let(::fixOf) } catch (refused: SecurityException) { null }
+        ?: return outcomeAfter(null, lastKnown(manager), timeoutSeconds)
+    return outcomeAfter(fixOf(current), emptyList(), timeoutSeconds)
+}
+
+private fun lastKnown(manager: LocationManager): List<Fix> = manager.allProviders.mapNotNull { provider ->
+    try {
+        manager.getLastKnownLocation(provider)?.let(::fixOf)
+    } catch (refused: SecurityException) {
+        // A provider the permission held does not cover.
+        null
+    } catch (gone: IllegalArgumentException) {
+        null
     }
-    return outcomeAfter(current?.let(::fixOf), lastKnown, timeoutSeconds)
 }
 
 private fun granted(context: Context) =
@@ -52,7 +63,9 @@ private suspend fun ask(context: Context): LocationOutcome? {
     LocationPermissionActivity.waiter = waiter
     try {
         context.startActivity(
-            Intent(context, LocationPermissionActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            // A task of its own every time: a prompt an earlier call gave up on is cleared with its task.
+            Intent(context, LocationPermissionActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK),
         )
         // Given up on only if the activity has not claimed the call by then.
         val shown = withTimeoutOrNull(SHOWN_WAIT) { waiter.shown.await() } != null ||
@@ -68,36 +81,45 @@ private suspend fun ask(context: Context): LocationOutcome? {
     }
 }
 
-/** The first fix any of [providers] gives, or null once every one has answered none. */
+/**
+ * The first fix any of [providers] gives, waiting as long as the caller's
+ * timeout: a listener per provider (one listener asked again replaces its
+ * earlier request), each removed when the first fix comes or the wait ends.
+ * Null at once when no provider takes the request.
+ *
+ * Lint reads removeUpdates as needing the permission; it does not, and the
+ * request that does is in a SecurityException handler.
+ */
+@SuppressLint("MissingPermission")
 private suspend fun firstFix(manager: LocationManager, providers: List<String>): Location? =
     suspendCancellableCoroutine { waiting ->
-        val signals = providers.map { CancellationSignal() }
-        var left = providers.size
-        var finished = false
-        val lock = Any()
-        fun answered(location: Location?) {
-            val done = synchronized(lock) {
-                left--
-                (!finished && (location != null || left == 0)).also { if (it) finished = true }
+        val answered = AtomicBoolean(false)
+        val listeners = mutableListOf<LocationListenerCompat>()
+        fun removeAll() = synchronized(listeners) { listeners.toList() }
+            .forEach { LocationManagerCompat.removeUpdates(manager, it) }
+        val request = LocationRequestCompat.Builder(0).build()
+        for (provider in providers) {
+            val listener = LocationListenerCompat { location ->
+                if (answered.compareAndSet(false, true)) {
+                    removeAll()
+                    waiting.resume(location)
+                }
             }
-            if (done) {
-                signals.forEach { it.cancel() }
-                if (waiting.isActive) waiting.resume(location)
-            }
-        }
-        if (providers.isEmpty()) waiting.resume(null)
-        providers.forEachIndexed { index, provider ->
             try {
-                LocationManagerCompat.getCurrentLocation(manager, provider, signals[index], Runnable::run) { answered(it) }
+                synchronized(listeners) { listeners += listener }
+                LocationManagerCompat.requestLocationUpdates(manager, provider, request, Runnable::run, listener)
             } catch (refused: SecurityException) {
                 // A provider the permission held does not cover, as gps with coarse alone below Android 12.
-                answered(null)
+                synchronized(listeners) { listeners -= listener }
             } catch (gone: IllegalArgumentException) {
                 // A provider that went away between listing and asking.
-                answered(null)
+                synchronized(listeners) { listeners -= listener }
             }
         }
-        waiting.invokeOnCancellation { signals.forEach { it.cancel() } }
+        // A fix that came while later providers were still being asked left those registered.
+        if (answered.get()) removeAll()
+        waiting.invokeOnCancellation { removeAll() }
+        if (synchronized(listeners) { listeners.isEmpty() } && answered.compareAndSet(false, true)) waiting.resume(null)
     }
 
 private fun fixOf(location: Location) = Fix(
@@ -107,7 +129,7 @@ private fun fixOf(location: Location) = Fix(
     altitudeMetres = location.altitude.takeIf { location.hasAltitude() },
     provider = location.provider.orEmpty(),
     timeMillis = location.time,
-    ageMillis = (SystemClock.elapsedRealtimeNanos() - location.elapsedRealtimeNanos) / 1_000_000,
+    ageMillis = ((SystemClock.elapsedRealtimeNanos() - location.elapsedRealtimeNanos) / 1_000_000).coerceAtLeast(0),
 )
 
 private const val SHOWN_WAIT = 5_000L
@@ -133,7 +155,8 @@ class LocationPermissionActivity : ComponentActivity() {
     private var claimed: Waiter? = null
 
     private val request = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
-        claimed?.answer?.complete(result.values.any { it })
+        // Empty when the request was interrupted rather than answered.
+        claimed?.answer?.complete(if (result.isEmpty()) null else result.values.any { it })
         finishAndRemoveTask()
     }
 

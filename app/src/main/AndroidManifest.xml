@@ -31,8 +31,8 @@
     <!-- get_location: asked for by its first call. No background location: a
          call comes from a working tab, which holds the app's foreground
          service, and below targetSdk 29 any foreground service may read
-         location; from Android 10 the system adds background to a legacy
-         app's request by itself. -->
+         location while in use. Android 10 also adds background to a legacy
+         app's request by itself; from 11 it is granted only in Settings. -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
 
