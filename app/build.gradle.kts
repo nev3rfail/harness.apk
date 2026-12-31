@@ -42,7 +42,7 @@ android {
         versionCode = (findProperty("versionCode") as String?)?.toInt()
             ?: providers.environmentVariable("HARNESS_VERSION_CODE").orNull?.toInt()
             ?: headCommitMinutes()
-        versionName = (findProperty("versionName") as String?) ?: "0.1.0"
+        versionName = (findProperty("versionName") as String?) ?: "1.0.0-rc1"
 
         ndk {
             // An ABI with no renderer dies loading its native library, and the
