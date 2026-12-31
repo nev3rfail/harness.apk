@@ -116,17 +116,18 @@ class Tools(
         .put(tool(
             "send_intent",
             "Send an Android intent to other apps on the phone, as `am start`, `am broadcast` " +
-                "and `am startservice` would, which the shell here cannot, or receive a broadcast, which `am` cannot: open a link, a map " +
+                "and `am startservice` would, which the shell here cannot: open a link, a map " +
                 "or a file in another app, share through the share sheet, start any app or " +
                 "activity by component, open a settings screen, dial, send a broadcast, start " +
-                "a service. With mode activity_result it waits for the app to answer -- a " +
+                "a service; or receive a broadcast, which `am` cannot. With mode " +
+                "activity_result it waits for the app to answer -- a " +
                 "picked contact, photo or file -- and returns the result code, the returned " +
                 "data URI, extras and clip data as JSON, with every content:// URI in it " +
                 "copied to a file under \$TMPDIR/send_intent and its rows queried. Mode sticky " +
                 "reads the current value of a sticky system broadcast -- the battery level and " +
                 "charging state ({\"mode\":\"sticky\",\"action\":\"android.intent.action.BATTERY_CHANGED\"}: " +
-                "extras level out of scale, status 2 charging 3 discharging 4 not charging 5 full, " +
-                "plugged 0 battery 1 AC 2 USB 4 wireless, temperature in tenths of a degree), " +
+                "extras level out of scale, status 1 unknown 2 charging 3 discharging 4 not charging 5 full, " +
+                "plugged 0 battery 1 AC 2 USB 4 wireless 8 dock, temperature in tenths of a degree), " +
                 "dock state -- and mode receive waits for the next broadcast " +
                 "for an action (power connected, screen off, a package added with data_scheme " +
                 "package) and returns it; both answer the intent's action, data, categories and " +
@@ -146,7 +147,7 @@ class Tools(
                         "extras the receivers left), service, foreground_service; sticky (the " +
                         "broadcast the system keeps for action, answered at once) and receive (waits " +
                         "for the next broadcast for action, up to timeout_seconds) read instead of " +
-                        "sending, and take only action, categories (all must be on the broadcast), " +
+                        "sending, and take only action, categories (the broadcast's own, exactly), " +
                         "data_scheme and timeout_seconds."
                 ))
                 .put("action", string("The action, as android.intent.action.VIEW."))
