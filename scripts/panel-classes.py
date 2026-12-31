@@ -56,5 +56,9 @@ if 'apk.harness.assist.WarmKt$warmPanel$1' in loaded:
     sys.exit('the warm-up ran in this process; verify the app first (cmd package compile -m verify -f) and dump again')
 per_level = re.compile(r'Api\d+|\$(Impl|BuilderImpl|TypeImpl)\d+|ReflectionHolder|CompatInternal\d+|V\d+$')
 loaded = [c for c in loaded if not per_level.search(c)]
+for per, name in [(True, 'androidx.tracing.TraceApi29Impl'), (True, 'androidx.emoji2.text.EmojiCompat$CompatInternal19'),
+                  (True, 'androidx.core.view.ViewCompat$Api29Impl'), (True, 'androidx.compose.ui.graphics.layer.GraphicsLayerV29'),
+                  (False, 'apk.harness.assist.PanelSession'), (False, 'kotlin.collections.CollectionsKt___CollectionsKt')]:
+    assert bool(per_level.search(name)) == per, name
 open(sys.argv[3], 'w', newline='\n').write('\n'.join(loaded) + '\n')
 print(len(own), 'classes in the APK;', len(loaded), 'of them loaded')

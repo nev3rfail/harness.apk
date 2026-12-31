@@ -1,5 +1,6 @@
 package apk.harness.assist
 
+import android.app.ActivityManager
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
@@ -19,68 +20,87 @@ import java.io.File
  * thousands: seconds on the main thread at a summon. Initialized here, they are
  * ready when a later summon asks for them.
  *
- * The work runs on the main thread, so this code never holds one class's
- * initialization while waiting on another thread to finish its own; the main
- * thread can still wait for a class another thread is initializing, as it can
- * at any first use. It runs in the main thread's idle moments, for at most
- * [BUDGET_MS] at a time, so a message already queued goes first and a frame
- * arriving meanwhile waits at most that long and the class in hand. It stops
- * when a summon shows the panel, whose own frame initializes what is left.
+ * It adds no thread of its own: the main thread initializes them, as it would
+ * at the summon, only earlier, and for a class a worker thread would otherwise
+ * initialize first, the main thread now does. It works only in the main
+ * thread's idle moments, at most [BUDGET_MS] per moment plus the class in hand,
+ * and only while no window of the app is on screen, so the app's own frames and
+ * input are not held up by it. It stops when a summon shows the panel in the
+ * session, whose own frame initializes what is left.
  *
  * The list is `assets/panel-classes.txt`, the app's classes a process had
  * loaded once a summon's first frame drew, recorded with
  * `scripts/panel-classes.py`. Loaded is more than initialized, so this also
  * initializes classes the summon only loaded. A name the app no longer has is
- * counted and skipped.
+ * counted and skipped; a class whose initialization fails here is unusable for
+ * the rest of the process, and is logged as such.
  */
 fun warmPanel(context: Context) {
     if (warmState != WarmState.Idle) return
     warmState = WarmState.Done
     val apk = File(context.applicationInfo.sourceDir)
     if (File(apk.parentFile, "oat").isDirectory) return
-    val names = runCatching { context.assets.open(CLASS_LIST).bufferedReader().readLines() }
-        .onFailure { Log.w(TAG, "no class list to warm", it) }
-        .getOrNull() ?: return
     warmState = WarmState.Running
-    val loader = context.classLoader
+    val app = context.applicationContext
     val main = Handler(Looper.getMainLooper())
     val start = SystemClock.uptimeMillis()
+    var names: List<String>? = null
     var next = 0
     var missing = 0
     var failed = 0
+    var longest = 0L
     Looper.getMainLooper().queue.addIdleHandler(object : MessageQueue.IdleHandler {
         override fun queueIdle(): Boolean {
             if (warmState != WarmState.Running) {
-                Log.i(TAG, "stopped warming the panel's classes at $next of ${names.size}")
+                Log.i(TAG, "stopped warming the panel's classes at $next of ${names?.size}")
                 return false
             }
+            if (onScreen()) {
+                // An idle handler runs once per idle moment; a message brings the next one.
+                main.postDelayed({}, ON_SCREEN_RETRY_MS)
+                return true
+            }
+            val list = names ?: runCatching { app.assets.open(CLASS_LIST).bufferedReader().readLines() }
+                .onFailure { Log.w(TAG, "no class list to warm", it) }
+                .getOrNull()
+                ?.also { names = it }
+                ?: run { warmState = WarmState.Done; return false }
             val began = SystemClock.uptimeMillis()
-            while (next < names.size && SystemClock.uptimeMillis() - began < BUDGET_MS) {
-                val name = names[next++]
+            while (next < list.size && SystemClock.uptimeMillis() - began < BUDGET_MS) {
+                val name = list[next++]
                 try {
-                    Class.forName(name, true, loader)
+                    Class.forName(name, true, app.classLoader)
                 } catch (gone: ClassNotFoundException) {
                     missing++
                 } catch (error: LinkageError) {
                     failed++
-                    Log.w(TAG, "$name did not initialize", error)
+                    Log.e(TAG, "$name failed to initialize and is unusable in this process", error)
                 }
             }
-            if (next < names.size) {
-                // An idle handler runs once per idle moment; a message ends this one.
+            longest = maxOf(longest, SystemClock.uptimeMillis() - began)
+            if (next < list.size) {
                 main.post {}
                 return true
             }
             warmState = WarmState.Done
-            Log.i(TAG, "initialized ${names.size - missing - failed} classes for the panel in ${SystemClock.uptimeMillis() - start} ms; $missing listed are gone, $failed failed")
+            Log.i(TAG, "initialized ${list.size - missing - failed} classes for the panel in " +
+                "${SystemClock.uptimeMillis() - start} ms, at most $longest ms at a time; " +
+                "$missing listed are gone, $failed failed")
             return false
         }
     })
 }
 
-/** A summon is showing the panel: what is left, its frame initializes itself; a warm-up not yet begun does not begin. */
+/** A summon is showing the panel: its frame initializes what is left, and a warm-up not yet begun does not begin. */
 fun stopWarmingPanel() {
     warmState = WarmState.Done
+}
+
+/** Whether a window of the app is on screen; a foreground service alone ranks between the two and is not. */
+private fun onScreen(): Boolean {
+    val importance = ActivityManager.RunningAppProcessInfo().also { ActivityManager.getMyMemoryState(it) }.importance
+    return importance == ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND ||
+        importance == ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE
 }
 
 private enum class WarmState { Idle, Running, Done }
@@ -90,3 +110,4 @@ private var warmState = WarmState.Idle
 
 private const val CLASS_LIST = "panel-classes.txt"
 private const val BUDGET_MS = 8L
+private const val ON_SCREEN_RETRY_MS = 1_000L
