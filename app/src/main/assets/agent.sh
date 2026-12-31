@@ -5,7 +5,7 @@
 #
 # The agents themselves are app-owned profiles under ~/agents, rewritten on every
 # install, each defining shell functions. To run another agent, drop in a
-# profile that defines one, source it here and call its function.
+# profile that defines its own function, source it here and call it.
 
 # --continue reopens the most recent conversation in this directory, which is the
 # one the app resolves for a tab it opens itself. With nothing to continue it

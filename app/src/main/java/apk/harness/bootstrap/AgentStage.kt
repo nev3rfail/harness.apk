@@ -3,6 +3,7 @@ package apk.harness.bootstrap
 import android.content.Context
 import android.os.Build
 import android.system.Os
+import android.util.Log
 import java.io.File
 
 /**
@@ -49,7 +50,7 @@ class AgentStage(private val context: Context) {
     val binary: File = File(home, ".local/bin/claude")
     private val versions: File = File(home, ".local/share/claude/versions")
 
-    /** The binary as staged before it moved into the installer's layout. */
+    /** A binary at the stage's own path, where a device may hold one. */
     private val legacyBinary: File = File(stage, "claude")
 
     /** The app-owned scripts, each executed by path. */
@@ -61,7 +62,7 @@ class AgentStage(private val context: Context) {
     /** `claude` for whatever runs it by path. */
     private val claudeCommand: File = File(home, "bin/claude")
 
-    /** A script that execs [claudeCommand], on a device where an agent.sh may run it. */
+    /** A script that execs `~/bin/claude`, on a device where an agent.sh may run it. */
     private val legacyLauncher: File = File(home, "agents/claude.sh")
 
     private val abi: String = Build.SUPPORTED_ABIS.first()
@@ -123,7 +124,7 @@ class AgentStage(private val context: Context) {
 
     /**
      * Downloads and verifies the pinned version into [versions], or takes the
-     * binary staged before the layout moved.
+     * binary at the stage's own path.
      */
     private fun fetchBinary(onProgress: (BootstrapProgress) -> Unit): File {
         // Its stamp was written after its checksum was verified, so a binary
@@ -144,7 +145,7 @@ class AgentStage(private val context: Context) {
         onProgress(BootstrapProgress.Resolving)
         val release = fetchRelease(AGENT_VERSION, platform)
 
-        // A binary staged before the layout moved with another stamp is taken
+        // A binary at the stage's own path with another stamp is taken
         // along as well; the fetch below verifies it like any other.
         versions.mkdirs()
         if (legacyBinary.isFile) legacyBinary.renameTo(File(versions, AGENT_VERSION))
@@ -212,16 +213,18 @@ class AgentStage(private val context: Context) {
         scripts.forEach { it.setExecutable(true, true) }
 
         // An agent.sh of the operator's own may run agents/claude.sh, so where
-        // one is on the device it is a script that execs ~/bin/claude.
-        // Content rather than machinery, like the .bashrc line below: a
-        // failure costs that path and not the payload.
-        runCatching { retireLauncher(legacyLauncher, claudeCommand) }
+        // one is on the device it is a script that execs ~/bin/claude. A
+        // failure here, as with the .bashrc line below, costs that file and
+        // not the rest of the payload, and is logged.
+        runCatching { retireLauncher(legacyLauncher) }
+            .onFailure { Log.w(TAG, "agents/claude.sh was not rewritten", it) }
 
         // The tab's bash and the snapshot Claude Code takes for its Bash tool
         // both read ~/.bashrc, which is the operator's: the line that sources
         // the profiles is put first in it when it is missing, and nothing
         // else changes. Removed, it comes back on the next install.
         runCatching { ensureLine(File(home, BASHRC), PROFILES_LINE) }
+            .onFailure { Log.w(TAG, "~/.bashrc was not given the profiles line", it) }
 
         // Last, for the reason the binary's link is made last: a run that
         // failed halfway would otherwise report a staged payload.
@@ -300,6 +303,7 @@ class AgentStage(private val context: Context) {
     private val payload: File get() = File(stage, PAYLOAD_NAME)
 
     private companion object {
+        const val TAG = "AgentStage"
         const val STAGE_DIRECTORY = "claude"
         const val PAYLOAD_NAME = "PAYLOAD"
 

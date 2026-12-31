@@ -28,8 +28,8 @@
 # Becomes Claude Code: the calling shell is replaced, and its pid is Claude
 # Code's (the tracer's on x86_64). For a script that hands its process over:
 # agent.sh, headless.sh, whose pid the app signals, and ~/bin/claude. An exec
-# that fails returns its status rather than falling through to the next one,
-# which on x86_64 would start Claude Code without the tracer.
+# that fails never falls through to the next one, which on x86_64 would start
+# Claude Code without the tracer.
 #
 # `function name` rather than `name()`, so an alias of the same name defined
 # before the profile is sourced is not expanded into the definition.
