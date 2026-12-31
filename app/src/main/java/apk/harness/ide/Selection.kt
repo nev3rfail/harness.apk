@@ -109,8 +109,9 @@ fun Selection.label(lineOffset: Int?): String? {
  * A side keeps only what it holds of [units], the document's units, each whole:
  * its edges move in to the first and last of them, and a side holding none is no
  * side at all. So a range never starts or ends on a blank line between blocks,
- * on a fence's marker, or on lines whose unit it holds only in part, such as a
- * table's header without its rows. Null [units] takes every line as one.
+ * on a fence's marker past its body, or on lines whose unit it holds only in
+ * part, such as a table's header without its rows. Null [units] takes every
+ * line as one.
  *
  * [anchor] is null after a restore, which brings a selection back without the
  * run of pointing that made it, and after a tap took the anchor's unit out. A
@@ -154,7 +155,8 @@ private fun IntRange.trimmed(units: List<IntRange>?): IntRange? {
 /**
  * The lines of every unit in a document a person can point at: each block taken
  * whole, each list item with its subtree and each table or widget row, and each
- * body line of a fence, whose markers no touch can land on.
+ * line a fence's body lays out. An empty body lays out one line, which is the
+ * line of the closing marker; no other marker line is a unit.
  */
 fun unitsIn(blocks: List<Spanned>): List<IntRange> = blocks.flatMap { spanned ->
     val code = spanned.block as? MarkdownBlock.Code
