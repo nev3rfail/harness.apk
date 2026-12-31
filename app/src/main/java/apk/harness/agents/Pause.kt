@@ -13,6 +13,23 @@ sealed interface Pause {
     data class Stopped(val groups: Set<Int>) : Pause
 }
 
+/** A pause button in the shade, in the order the buttons stand. */
+enum class PauseAction { WhenIdle, Now, Resume }
+
+/**
+ * The buttons a tab offers for its [pause]; [stoppable] says whether it has an
+ * agent of its own to stop (`agentGroups` is not empty).
+ */
+fun tabActions(pause: Pause?, stoppable: Boolean): List<PauseAction> = when (pause) {
+    is Pause.Stopped -> listOf(PauseAction.Resume)
+    Pause.WhenIdle -> listOf(PauseAction.Now, PauseAction.Resume)
+    null -> if (stoppable) listOf(PauseAction.WhenIdle, PauseAction.Now) else emptyList()
+}
+
+/** The harness-wide buttons: each one that at least one of [tabs] offers. */
+fun harnessActions(tabs: List<List<PauseAction>>): List<PauseAction> =
+    PauseAction.entries.filter { action -> tabs.any { action in it } }
+
 /**
  * The process groups that make up [tab]'s agents, by [roster] and the process
  * table [proc]: each agent's own group, and every group led by a process the
