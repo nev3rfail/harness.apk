@@ -160,6 +160,7 @@ class PanelSession(context: Context) :
 
     override fun onShow(args: Bundle?, showFlags: Int) {
         super.onShow(args, showFlags)
+        stopWarmingPanel()
         Log.i(TAG, "show flags=$showFlags own=${args?.getBoolean(Assistant.PANEL_REQUEST)}")
         val show = classifyShow(
             locked = keyguard.isKeyguardLocked,

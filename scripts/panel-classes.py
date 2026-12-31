@@ -2,12 +2,18 @@
 # has loaded once a summon's first frame has drawn, read from a heap dump.
 #
 #   adb install -r -d app/build/outputs/apk/debug/app-debug.apk
+#   adb shell cmd package compile -m verify -f dev.harness   # so the warm-up stays off
 #   adb shell am force-stop dev.harness; adb shell input keyevent KEYCODE_ASSIST
 #   # wait for "first frame drawn" in logcat -s AskAgent, then:
 #   adb shell am dumpheap "$(adb shell pidof dev.harness)" /data/local/tmp/panel.hprof
 #   adb pull /data/local/tmp/panel.hprof
 #   python3 scripts/panel-classes.py panel.hprof app/build/outputs/apk/debug/app-debug.apk app/src/main/assets/panel-classes.txt
-import struct, sys, zipfile
+#
+# A dump in which the warm-up ran holds the previous list's classes and is
+# refused. Classes that exist for one range of API levels (`$Api21Impl`,
+# `ReflectionHolder` and the like) are left out: a summon loads them on any
+# level, and initializing one outside its range does work no summon does.
+import re, struct, sys, zipfile
 def hprof_classes(path):
     d = open(path, 'rb').read()
     i = d.index(b'\0') + 1
@@ -44,5 +50,9 @@ apk = zipfile.ZipFile(sys.argv[2]); own = set()
 for n in apk.namelist():
     if n.startswith('classes') and n.endswith('.dex'): own.update(dex_classes(apk.read(n)))
 loaded = [c for c in dict.fromkeys(hprof_classes(sys.argv[1])) if c in own]
+if 'apk.harness.assist.WarmKt' in loaded:
+    sys.exit('the warm-up ran in this process; verify the app first (cmd package compile -m verify -f) and dump again')
+per_level = re.compile(r'\$(Api|Impl|BuilderImpl|TypeImpl)\d+|ReflectionHolder')
+loaded = [c for c in loaded if not per_level.search(c)]
 open(sys.argv[3], 'w', newline='\n').write('\n'.join(loaded) + '\n')
 print(len(own), 'classes in the APK;', len(loaded), 'of them loaded')
