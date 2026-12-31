@@ -123,11 +123,17 @@ class AgentService : Service() {
         // Every start, not only the first: a start the platform delivers must be
         // answered with a foreground notification, whether or not the service
         // was already running.
-        val shows = harnessShows(Work.working.value)
+        val working = Work.working.value
+        val shows = harnessShows(working, offered(working))
         startForeground(NOTIFICATION_ID, harness(shows))
         posted[NOTIFICATION_ID] = shows
         latestStart = startId
-        intent?.data?.let { data -> act(intent.action, data.schemeSpecificPart.takeIf { data.scheme == TAB_SCHEME }) }
+        intent?.data?.let { data ->
+            when (data.scheme) {
+                TAB_SCHEME -> act(intent.action, data.schemeSpecificPart)
+                ALL_SCHEME -> act(intent.action, null)
+            }
+        }
         restingSince = null
         recount()
         // A service the system restarts has no agents to keep: they were
@@ -165,6 +171,16 @@ class AgentService : Service() {
         }
         // The dots and the count follow the stop; a stop writes no record.
         Roster.refresh()
+        // The system drops updates an app posts faster than a few a second,
+        // which a harness-wide action over many tabs can; every notification
+        // is posted again once the burst is over.
+        main.removeCallbacks(repost)
+        main.postDelayed(repost, REPOST_MS)
+    }
+
+    private val repost = Runnable {
+        posted.clear()
+        recount()
     }
 
     /**
@@ -214,6 +230,12 @@ class AgentService : Service() {
         return working + Roster.tabs().filter { tab -> tab.tag in stopped && working.none { it.tag == tab.tag } }
     }
 
+    /** The tabs the shade lists for [working], each with the buttons it offers. */
+    private fun offered(working: List<TabIdentity>): Map<TabIdentity, List<PauseAction>> {
+        val roster = Roster.roster.value
+        return listed(working).associateWith { offers(it, roster) }
+    }
+
     /** The pause buttons [tab] offers. */
     private fun offers(tab: TabIdentity, roster: List<RunningSession>): List<PauseAction> {
         val pause = Work.pauses.state.value[tab.tag]
@@ -225,17 +247,15 @@ class AgentService : Service() {
      * tabs' group summary while there is a tab.
      */
     private fun notifyWorking(working: List<TabIdentity>) {
-        val shows = harnessShows(working)
+        val offered = offered(working)
+        val shows = harnessShows(working, offered)
         post(NOTIFICATION_ID, shows) { harness(shows) }
-        val tabs = listed(working)
-        val ids = tabs.mapTo(HashSet()) { tabId(it) }
-        val roster = Roster.roster.value
-        for (tab in tabs) {
-            val offers = offers(tab, roster)
-            val key = listOf(tab.label, tab.sessionId, Work.pauses.state.value[tab.tag]?.javaClass, offers)
+        val ids = offered.keys.mapTo(HashSet()) { tabId(it) }
+        if (offered.isEmpty()) cancelTabs(setOf(SUMMARY_ID)) else post(SUMMARY_ID, Unit) { summary() }
+        for ((tab, offers) in offered) {
+            val key = listOf(tab, Work.pauses.state.value[tab.tag]?.javaClass, offers)
             post(tabId(tab), key) { tabNotification(tab, offers) }
         }
-        if (tabs.isEmpty()) cancelTabs(setOf(SUMMARY_ID)) else post(SUMMARY_ID, Unit) { summary() }
         cancelTabs(shown - ids)
         shown = ids
     }
@@ -282,12 +302,13 @@ class AgentService : Service() {
         return builder.build()
     }
 
-    /** The foreground notification's text and buttons, for [working]. */
-    private fun harnessShows(working: List<TabIdentity>): Pair<String, List<PauseAction>> {
-        val roster = Roster.roster.value
-        val tabs = listed(working)
+    /** The foreground notification's text and buttons, for [working] and the [offered] tabs. */
+    private fun harnessShows(
+        working: List<TabIdentity>,
+        offered: Map<TabIdentity, List<PauseAction>>,
+    ): Pair<String, List<PauseAction>> {
         val stopped = Work.pauses.stopped()
-        val paused = tabs.count { it.tag in stopped }
+        val paused = offered.keys.count { it.tag in stopped }
         val text = when {
             paused > 0 -> listOfNotNull(
                 working.size.takeIf { it > 0 }?.let { "$it working" },
@@ -297,7 +318,7 @@ class AgentService : Service() {
             working.size == 1 -> working.single().label.ifEmpty { getString(R.string.service_running) }
             else -> "${working.size} tabs working"
         }
-        return text to harnessActions(tabs.map { offers(it, roster) })
+        return text to harnessActions(offered.values.toList())
     }
 
     /** The summary that bundles the tabs' notifications. */
@@ -343,10 +364,9 @@ class AgentService : Service() {
     /**
      * A button sending [action] about [tab], or about every listed tab when
      * [tab] is null, to this service. Its title is a glyph alone: two heavy
-     * bars, a red square, a triangle, each drawn as text in the button's
-     * colour. The media-control characters U+23F8 and U+23F9 are drawn as
-     * colour emoji, U+FE0E or not, and a colour span does not reach an emoji.
-     * A screen reader reads the button's words in place of the glyph.
+     * bars, a red square, a triangle, text glyphs, so the button's colour and
+     * a colour span reach them. A screen reader reads the button's words in
+     * place of the glyph.
      */
     private fun action(tab: TabIdentity?, action: PauseAction): Notification.Action {
         val all = if (tab == null) " all" else ""
@@ -355,8 +375,8 @@ class AgentService : Service() {
             PauseAction.Now -> glyph("\u25A0", "Pause$all now", red = true)
             PauseAction.Resume -> glyph("\u25B6\uFE0E", "Resume$all", red = false)
         }
-        // The tag is the data, so each tab's and each action's intent is its own
-        // PendingIntent.
+        // The action and the tab's tag, or `all`, make each button's intent its
+        // own PendingIntent.
         val data = if (tab == null) Uri.fromParts(ALL_SCHEME, "all", null) else Uri.fromParts(TAB_SCHEME, tab.tag, null)
         val intent = Intent(this, AgentService::class.java)
             .setAction(ACTION_PREFIX + action.name)
@@ -495,8 +515,8 @@ class AgentService : Service() {
                 try {
                     manager.deleteNotificationChannel(OLD_CHANNEL_ID)
                 } catch (held: SecurityException) {
-                    // A foreground service's notification still on it; the next
-                    // call deletes it.
+                    // A foreground service's notification still on it; the
+                    // next post of the foreground notification deletes it.
                     Log.w(TAG, "channel $OLD_CHANNEL_ID not deleted: ${held.message}")
                 }
             }
@@ -540,15 +560,16 @@ class AgentService : Service() {
         private fun tabId(tab: TabIdentity): Int = TAB_BASE + tab.key.toInt()
 
         /**
-         * Takes away every working-tab notification in the shade. For a new
-         * process, whose tabs are not the ones those name.
+         * Takes away every working-tab notification in the shade, and their
+         * group's summary. For a new process, whose tabs are not the ones those
+         * name.
          */
         fun clearTabNotifications(context: Context) {
             val manager =
                 context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             manager.activeNotifications
                 .map { it.id }
-                .filter { it >= TAB_BASE }
+                .filter { it >= TAB_BASE || it == SUMMARY_ID }
                 .forEach { manager.cancel(it) }
         }
 
@@ -569,6 +590,9 @@ class AgentService : Service() {
         private const val TAB_SCHEME = "tab"
         private const val ALL_SCHEME = "all"
         private const val ACTION_PREFIX = "apk.harness.pause."
+
+        /** How long after a pause action every notification is posted again. */
+        private const val REPOST_MS = 1_000L
 
         /** How often the roster is read again while the service runs. */
         private const val REREAD_MS = 30_000L

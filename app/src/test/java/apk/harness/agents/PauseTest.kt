@@ -130,6 +130,9 @@ class PauseTest {
         assertEquals(emptyList<PauseAction>(), tabActions(null, stoppable = false))
         assertEquals(listOf(PauseAction.Now, PauseAction.Resume), tabActions(Pause.WhenIdle, stoppable = true))
         assertEquals(listOf(PauseAction.Resume), tabActions(Pause.Stopped(setOf(10)), stoppable = false))
+        // A tab with a pause offers by its pause alone.
+        assertEquals(listOf(PauseAction.Now, PauseAction.Resume), tabActions(Pause.WhenIdle, stoppable = false))
+        assertEquals(listOf(PauseAction.Resume), tabActions(Pause.Stopped(setOf(10)), stoppable = true))
     }
 
     @Test
