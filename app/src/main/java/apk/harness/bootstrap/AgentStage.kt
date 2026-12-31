@@ -61,7 +61,7 @@ class AgentStage(private val context: Context) {
     /** `claude` for whatever runs it by path. */
     private val claudeCommand: File = File(home, "bin/claude")
 
-    /** What started Claude Code before the profiles, on a device that has it. */
+    /** A script that execs [claudeCommand], on a device where an agent.sh may run it. */
     private val legacyLauncher: File = File(home, "agents/claude.sh")
 
     private val abi: String = Build.SUPPORTED_ABIS.first()
@@ -211,18 +211,17 @@ class AgentStage(private val context: Context) {
         copyTree(SEED_TREE, overwrite = false)
         scripts.forEach { it.setExecutable(true, true) }
 
-        // agents/claude.sh started Claude Code before the profiles did, and an
-        // agent.sh of the operator's own may still run it, so where one is
-        // left it becomes a link to the command that does the same.
-        if (legacyLauncher.exists()) {
-            legacyLauncher.delete()
-            Os.symlink(claudeCommand.absolutePath, legacyLauncher.absolutePath)
-        }
+        // An agent.sh of the operator's own may run agents/claude.sh, so where
+        // one is on the device it is a script that execs ~/bin/claude.
+        // Content rather than machinery, like the .bashrc line below: a
+        // failure costs that path and not the payload.
+        runCatching { retireLauncher(legacyLauncher, claudeCommand) }
 
         // The tab's bash and the snapshot Claude Code takes for its Bash tool
         // both read ~/.bashrc, which is the operator's: the line that sources
-        // the profiles is added to it when it is missing, and nothing else.
-        ensureLine(File(home, BASHRC), PROFILES_LINE)
+        // the profiles is put first in it when it is missing, and nothing
+        // else changes. Removed, it comes back on the next install.
+        runCatching { ensureLine(File(home, BASHRC), PROFILES_LINE) }
 
         // Last, for the reason the binary's link is made last: a run that
         // failed halfway would otherwise report a staged payload.

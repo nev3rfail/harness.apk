@@ -4,7 +4,7 @@
 # deleting it brings back the shipped one.
 #
 # The agents themselves are app-owned profiles under ~/agents, rewritten on every
-# install, each defining a shell function. To run another agent, drop in a
+# install, each defining shell functions. To run another agent, drop in a
 # profile that defines one, source it here and call its function.
 
 # --continue reopens the most recent conversation in this directory, which is the
@@ -34,5 +34,7 @@ if [ "$#" -eq 0 ]; then
     fi
 fi
 
+# claude_exec rather than claude: this process becomes Claude Code, so nothing
+# waits between the launcher and it.
 . "$HOME/agents/claude.profile"
-claude --ide "$@"
+claude_exec --ide "$@"

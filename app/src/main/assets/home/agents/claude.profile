@@ -26,9 +26,14 @@
 # program, so this invocation also suits a loader without that rule.
 
 # Becomes Claude Code: the calling shell is replaced, and its pid is Claude
-# Code's (the tracer's on x86_64). For a script whose pid is reported or
-# signalled, as headless.sh's is.
-claude_exec() {
+# Code's (the tracer's on x86_64). For a script that hands its process over:
+# agent.sh, headless.sh, whose pid the app signals, and ~/bin/claude. An exec
+# that fails returns its status rather than falling through to the next one,
+# which on x86_64 would start Claude Code without the tracer.
+#
+# `function name` rather than `name()`, so an alias of the same name defined
+# before the profile is sourced is not expanded into the definition.
+function claude_exec {
     # A shell that runs this carries the wrapper's preload, which is bionic and
     # cannot relocate against Claude Code's musl.
     unset LD_PRELOAD
@@ -38,13 +43,13 @@ claude_exec() {
     export HARNESS_LOADER_PROGRAM="$HOME/.local/bin/claude"
 
     if [ -n "$HARNESS_SHIM" ]; then
-        exec "$HARNESS_SHIM" "$HARNESS_LOADER" "$HARNESS_LOADER_PROGRAM" "$@"
+        exec "$HARNESS_SHIM" "$HARNESS_LOADER" "$HARNESS_LOADER_PROGRAM" "$@" || return
     fi
-    exec "$HARNESS_LOADER" "$HARNESS_LOADER_PROGRAM" "$@"
+    exec "$HARNESS_LOADER" "$HARNESS_LOADER_PROGRAM" "$@" || return
 }
 
 # Runs Claude Code as a child and returns its status. The exec happens in a
 # subshell, so an interactive shell that calls this outlives it.
-claude() {
+function claude {
     (claude_exec "$@")
 }

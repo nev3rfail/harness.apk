@@ -182,18 +182,20 @@ arrives as `HARNESS_*` in the pty environment, so one copy serves every channel.
   its own flags: every argument and `argv[0]` pass through. Run by a path with that same
   program first, the loader takes it as the program. App-owned, rewritten on every
   install; another agent is another profile beside it.
-- `~/.bashrc` gets one line that sources every `~/agents/*.profile`, added when missing.
-  The tab's bash reads it, and so does the snapshot Claude Code takes of the user's shell
-  for its Bash tool, which keeps the functions it defines.
+- `~/.bashrc` gets one line that sources every `~/agents/*.profile`, put first in it on
+  install when it is missing, ahead of any early return for a non-interactive shell. The
+  tab's bash reads it, and so does the snapshot Claude Code takes of the user's shell for
+  its Bash tool, which keeps the functions it defines.
 - `bin/claude` sources the profile and calls `claude_exec`, for whatever runs `claude` by
   path: `env`, a script, another program. App-owned.
 - `agent.sh` says which agent a tab runs: it sources `~/agents/claude.profile` and calls
-  `claude --ide`, with `--continue` when the directory has a conversation. The
-  operator's: written when absent or when it is still a copy the app shipped, and
-  otherwise left alone. Deleting it restores the shipped copy on the next launch. A
-  device that has the older `agents/claude.sh` keeps it as a link to `bin/claude`.
+  `claude_exec --ide`, with `--continue` when the directory has a conversation, so the
+  process the launcher runs becomes Claude Code. The operator's: written when absent or
+  when it is still a copy the app shipped, and otherwise left alone. Deleting it restores
+  the shipped copy on the next launch. Where `agents/claude.sh` is on a device, for an
+  `agent.sh` that runs it, it is a script that execs `bin/claude`.
 - `headless.sh` prints its pid and calls `claude_exec` for the panel, so that pid is
-  Claude Code's. App-owned.
+  Claude Code's, the tracer's on x86_64. App-owned.
 - `shell.sh` is the userland's bash with termux-exec preloaded, the tab's shell after the
   agent exits and `$SHELL` for programs that start one. App-owned.
 

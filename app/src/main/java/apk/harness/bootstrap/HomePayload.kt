@@ -82,8 +82,9 @@ val SHIPPED_AGENT_SCRIPTS = setOf(
     // These run ~/agents/claude.sh.
     "b96936cf72fc6701aaa3538e826c7a6e09c9189e37ed5b69ae0189c5cf7039c1",
     "d9487ea89f785d26813428622b8cea038095427f94d8d183f72c16d988c16a45",
-    // Sources ~/agents/claude.profile and calls `claude`.
+    // These source ~/agents/claude.profile.
     "a19e0f5fbd3f6efa1578835d9fd9b6d30b4c1fbd498f192a6bab1193b69acedd",
+    "8e3677ab08f64fb15a8a6f21cbd59b235df290c19565290602c859a7c86a9b5f",
 )
 
 /**
@@ -121,15 +122,33 @@ fun stageOperatorScript(name: String, shipped: Set<String>, open: (String) -> In
 }
 
 /**
- * Appends [line] to [file] when no line of it is [line], making the file when
- * it is absent. Everything already there stays as it is.
+ * Puts [line] first in [file] when no line of it is [line], making the file
+ * when it is absent. Everything already there stays as it is, after it. First,
+ * because a file may return early for a shell that is not interactive, and an
+ * alias it defines would be expanded in what [line] sources.
  */
 fun ensureLine(file: File, line: String) {
     val text = if (file.isFile) file.readText() else ""
     if (text.lines().any { it == line }) return
-    val separator = if (text.isEmpty() || text.endsWith("\n")) "" else "\n"
-    file.appendText("$separator$line\n")
+    file.writeText("$line\n$text")
 }
+
+/**
+ * Makes [legacy] a script that execs [command] when [legacy] exists, so a
+ * caller that still runs it by path reaches the same start. A file rather than
+ * a symlink: an older build writes its own copy over [legacy] on install, and
+ * through a symlink that copy would land in [command].
+ */
+fun retireLauncher(legacy: File, command: File) {
+    if (!legacy.exists() && !isLink(legacy)) return
+    legacy.delete()
+    legacy.writeText("#!/system/bin/sh\nexec \"${command.absolutePath}\" \"\$@\"\n")
+    legacy.setExecutable(true, true)
+}
+
+/** Whether [file] is a symbolic link, dangling or not. */
+private fun isLink(file: File): Boolean =
+    file.parentFile?.listFiles()?.any { it.name == file.name } == true
 
 /**
  * Whether the payload has yet to be staged for [installed].

@@ -132,12 +132,43 @@ class HomePayloadTest {
     }
 
     @Test
-    fun `a missing line is added after what is there`() {
-        val file = folder.newFile().apply { writeText("alias ll='ls -l'") }
+    fun `a missing line goes ahead of what is there`() {
+        val file = folder.newFile().apply { writeText("case \$- in *i*) ;; *) return;; esac\nalias ll='ls -l'") }
 
         ensureLine(file, "the line")
 
-        assertEquals("alias ll='ls -l'\nthe line\n", file.readText())
+        assertEquals("the line\ncase \$- in *i*) ;; *) return;; esac\nalias ll='ls -l'", file.readText())
+    }
+
+    @Test
+    fun `a line already there with CRLF endings is not added again`() {
+        val file = folder.newFile().apply { writeText("first\r\nthe line\r\n") }
+
+        ensureLine(file, "the line")
+
+        assertEquals("first\r\nthe line\r\n", file.readText())
+    }
+
+    @Test
+    fun `a legacy launcher becomes a script that execs the command`() {
+        val home = folder.newFolder()
+        val legacy = File(home, "agents/claude.sh").apply { parentFile!!.mkdirs(); writeText("old") }
+        val command = File(home, "bin/claude")
+
+        retireLauncher(legacy, command)
+
+        assertEquals("#!/system/bin/sh\nexec \"${command.absolutePath}\" \"\$@\"\n", legacy.readText())
+        assertTrue(legacy.canExecute())
+    }
+
+    @Test
+    fun `no legacy launcher is made where there was none`() {
+        val home = folder.newFolder()
+        val legacy = File(home, "agents/claude.sh")
+
+        retireLauncher(legacy, File(home, "bin/claude"))
+
+        assertFalse(legacy.exists())
     }
 
     @Test
