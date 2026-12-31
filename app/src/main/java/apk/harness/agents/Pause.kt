@@ -14,20 +14,34 @@ sealed interface Pause {
 }
 
 /**
- * The process groups of the agents [roster] names for [tab], those inside the
- * tab's terminal session only.
+ * The process groups that make up [tab]'s agents, by [roster] and the process
+ * table [proc]: each agent's own group, and every group led by a process the
+ * agent started.
  *
- * A process started without a terminal is in the app's own process group, and
- * a signal to that group reaches the app and everything else in it, so a group
- * is taken only from an agent whose session is the tab's leader.
+ * An agent's own group is taken only when the agent is inside the tab's
+ * terminal session. A process started without a terminal is in the app's own
+ * group, and a signal to that group reaches the app and everything else in it.
+ * The agent's tools are not in its group -- Claude Code starts each Bash
+ * command in a session of its own -- so a group is also taken when its leader
+ * descends from the agent, and never otherwise.
  */
 fun agentGroups(tab: TabIdentity, roster: List<RunningSession>, proc: ProcTable): Set<Int> {
     val leader = tab.leader ?: return emptySet()
-    return roster
+    val agents = roster
         .filter { it.tag == tab.tag }
-        .mapNotNull { proc.stat(it.pid) }
-        .filter { it.session == leader && it.pgrp > 0 }
-        .mapTo(HashSet()) { it.pgrp }
+        .mapNotNull { record -> proc.stat(record.pid)?.takeIf { it.session == leader }?.let { record.pid to it } }
+    if (agents.isEmpty()) return emptySet()
+
+    val table = proc.pids().mapNotNull { pid -> proc.stat(pid)?.let { pid to it } }
+    val children = table.groupBy({ it.second.ppid }, { it.first })
+    val tree = HashSet<Int>()
+    val pending = ArrayDeque(agents.map { it.first })
+    while (pending.isNotEmpty()) {
+        val pid = pending.removeFirst()
+        if (tree.add(pid)) children[pid]?.let(pending::addAll)
+    }
+    val descendantGroups = table.filter { (pid, stat) -> pid in tree && stat.pgrp in tree }.map { it.second.pgrp }
+    return (agents.map { it.second.pgrp } + descendantGroups).filterTo(HashSet()) { it > 0 }
 }
 
 /**

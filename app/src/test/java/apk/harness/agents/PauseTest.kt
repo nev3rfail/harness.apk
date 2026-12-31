@@ -15,10 +15,10 @@ class PauseTest {
 
     private val id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 
-    private fun process(root: File, pid: Int, pgrp: Int, session: Int) {
+    private fun process(root: File, pid: Int, pgrp: Int, session: Int, ppid: Int = 1) {
         File(root, "$pid").mkdirs()
         val fields = listOf(
-            "S", "1", "$pgrp", "$session", "34816", "$pgrp", "0", "0", "0", "0", "0",
+            "S", "$ppid", "$pgrp", "$session", "34816", "$pgrp", "0", "0", "0", "0", "0",
             "0", "0", "0", "0", "20", "0", "1", "0", "0", "0", "0",
         )
         File(root, "$pid/stat").writeText("$pid (p) ${fields.joinToString(" ")}\n")
@@ -36,22 +36,28 @@ class PauseTest {
         val proc = folder.newFolder("proc")
         // The tab's launcher leads its session and group; the agent is in both.
         process(proc, 10, pgrp = 10, session = 10)
-        process(proc, 20, pgrp = 10, session = 10)
+        process(proc, 20, pgrp = 10, session = 10, ppid = 10)
+        // A tool the agent started, in a session of its own, and its child.
+        process(proc, 21, pgrp = 21, session = 21, ppid = 20)
+        process(proc, 22, pgrp = 21, session = 21, ppid = 21)
+        // A child of the agent's tool in a group the tree does not lead.
+        process(proc, 23, pgrp = 396, session = 396, ppid = 21)
         // A process with no terminal, in the app's own group.
         process(proc, 30, pgrp = 396, session = 396)
         return Pauses(ProcTable(proc)) { group, stop -> sent += group to stop }
     }
 
     @Test
-    fun `a force pause stops the agent's group and resume continues it`() {
+    fun `a force pause stops the agent's groups and resume continues them`() {
         val pauses = pauses()
 
         assertTrue(pauses.now(tab, listOf(record(20))))
-        assertEquals(listOf(10 to true), sent)
+        assertEquals(setOf(10 to true, 21 to true), sent.toSet())
         assertEquals(setOf("t"), pauses.stopped())
 
+        sent.clear()
         pauses.resume("t")
-        assertEquals(listOf(10 to true, 10 to false), sent)
+        assertEquals(setOf(10 to false, 21 to false), sent.toSet())
         assertEquals(emptyMap<String, Pause>(), pauses.state.value)
     }
 
@@ -75,8 +81,8 @@ class PauseTest {
         assertEquals(Pause.WhenIdle, pauses.state.value["t"])
 
         pauses.settle(listOf(tab), working = emptySet(), roster = roster)
-        assertEquals(listOf(10 to true), sent)
-        assertEquals(Pause.Stopped(setOf(10)), pauses.state.value["t"])
+        assertEquals(setOf(10 to true, 21 to true), sent.toSet())
+        assertEquals(Pause.Stopped(setOf(10, 21)), pauses.state.value["t"])
     }
 
     @Test
@@ -103,13 +109,15 @@ class PauseTest {
         val pauses = pauses()
         pauses.now(tab, listOf(record(20)))
 
+        sent.clear()
         pauses.settle(listOf(tab), working = emptySet(), roster = emptyList())
-        assertEquals(listOf(10 to true), sent)
+        assertEquals(emptyList<Pair<Int, Boolean>>(), sent)
         assertEquals(emptyMap<String, Pause>(), pauses.state.value)
 
         pauses.now(tab, listOf(record(20)))
+        sent.clear()
         pauses.settle(emptyList(), working = emptySet(), roster = listOf(record(20)))
-        assertEquals(listOf(10 to true, 10 to true, 10 to false), sent)
+        assertEquals(setOf(10 to false, 21 to false), sent.toSet())
         assertEquals(emptyMap<String, Pause>(), pauses.state.value)
     }
 }
