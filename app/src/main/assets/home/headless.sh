@@ -16,4 +16,7 @@ echo "harness-pid $$" >&2
 # The arguments are positional by now; the agent's own children need neither.
 unset HARNESS_HEADLESS_SCRIPT HARNESS_AGENT_ARGS
 
-exec "$HOME/agents/claude.sh" "$@"
+# claude_exec rather than claude: this process becomes Claude Code, so the pid
+# above stays the one to signal.
+. "$HOME/agents/claude.profile"
+claude_exec "$@"

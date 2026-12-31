@@ -100,6 +100,7 @@ These fail quietly or confusingly rather than with a clear error.
    screen, a mail, another app to the front, a pick that answers back, the
    battery level, a broadcast waited for.
 4. **You cannot be executed directly.** The binary is musl and its loader is
-   not at `/lib`, so `~/.local/bin/claude` fails to start by path. `claude` on
-   `PATH` is `~/agents/claude.sh`, which runs it under the loader; Claude Code's
-   own updater works and keeps its versions in `~/.local/share/claude/versions`.
+   not at `/lib`, so `~/.local/bin/claude` fails to start by path. `claude` in
+   your Bash tool is a shell function from `~/agents/claude.profile`, and on
+   `PATH` it is `~/bin/claude`; both run it under the loader. Claude Code's own
+   updater works and keeps its versions in `~/.local/share/claude/versions`.
