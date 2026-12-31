@@ -81,6 +81,7 @@ import apk.harness.ide.Tools
 import apk.harness.ide.label
 import apk.harness.ide.reportFor
 import apk.harness.intents.send
+import apk.harness.location.locate
 import apk.harness.tabs.ACTION_OPEN
 import apk.harness.tabs.EXTRA_DIRECTORY
 import apk.harness.tabs.EXTRA_SESSION
@@ -263,6 +264,9 @@ class MainActivity : ComponentActivity() {
             // title cut to a line, and a post. What is worth asking, and whether
             // to ask at all, is decided in `Tools`.
             callOperator = ::askOperator,
+            // The permission prompt and the fix need a Context; what the
+            // answer says is decided in `apk.harness.location`.
+            locate = { seconds -> locate(this, seconds) },
         )
 
         // The panels the agent chooses for itself travel the other way in, as a

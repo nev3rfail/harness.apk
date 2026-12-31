@@ -4,6 +4,8 @@ import apk.harness.intents.IntentOutcome
 import apk.harness.intents.Mode
 import apk.harness.intents.ReceivedIntent
 import apk.harness.intents.IntentRequest
+import apk.harness.location.Fix
+import apk.harness.location.LocationOutcome
 import apk.harness.ui.Rendered
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
@@ -26,6 +28,11 @@ class ToolsTest {
     private val sent = mutableListOf<IntentRequest>()
 
     /** What the device answers a send with. */
+    /** Every timeout get_location reached the lambda with. */
+    private val located = mutableListOf<Int>()
+
+    private var location: LocationOutcome = LocationOutcome.Off
+
     private var outcome: IntentOutcome = IntentOutcome.Started("Firefox (org.mozilla.firefox)")
 
     /** Every ask that reached the lambda: the chat it named, and the text it carried. */
@@ -47,6 +54,10 @@ class ToolsTest {
         callOperator = { owner, message ->
             asks += owner to message
             asked
+        },
+        locate = { seconds ->
+            located += seconds
+            location
         },
     )
 
@@ -312,5 +323,28 @@ class ToolsTest {
             columns = ["name"]
             ```
         """.trimIndent()
+    }
+
+    @Test
+    fun `get_location answers the fix as JSON with the timeout it was given`() {
+        location = LocationOutcome.Found(Fix(1.5, 2.5, 4f, null, "gps", 0L, 0L), fresh = true)
+
+        val result = call("get_location", JSONObject().put("timeout_seconds", 10))
+
+        assertFalse(result.optBoolean("isError"))
+        assertEquals(1.5, JSONObject(result.text()).getDouble("latitude"), 0.0)
+        assertEquals(listOf(10), located)
+    }
+
+    @Test
+    fun `get_location says what to do as an error, and refuses a bad timeout unasked`() {
+        location = LocationOutcome.Off
+        val off = call("get_location")
+        assertTrue(off.optBoolean("isError"))
+        assertTrue(off.text().startsWith("Location is off"))
+
+        val refused = call("get_location", JSONObject().put("timeout_seconds", 0))
+        assertTrue(refused.optBoolean("isError"))
+        assertEquals(listOf(30), located)
     }
 }

@@ -63,6 +63,14 @@ Reach for these instead of printing something the terminal renders badly:
   discharging, 4 not charging, 5 full; `plugged` is 0 on battery, 1 AC, 2 USB,
   4 wireless, 8 dock; `temperature` is in tenths of a degree. Sending
   `BATTERY_CHANGED` is refused: only the system sends it.
+- `get_location` answers where the phone is: latitude, longitude, `accuracy_m`,
+  `altitude_m` when known, provider, the fix's UTC `time` and `age_seconds`, as
+  JSON. The first call shows the operator Android's permission prompt, which
+  needs the app on screen. With no fresh fix within `timeout_seconds` (default
+  30, at most 120) it answers the last position Android knew, with `fresh`
+  false; check `age_seconds` before trusting it. Location off or the permission
+  refused comes back as an error naming the `send_intent` call that opens the
+  setting.
 - `notify_operator` raises a notification on the phone asking the operator to come
   back to this conversation, and tapping it opens this chat. It is for the case
   where nobody is holding the phone: you need a decision, a credential or an
