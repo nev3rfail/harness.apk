@@ -115,8 +115,8 @@ class Tools(
         ))
         .put(tool(
             "send_intent",
-            "Send an Android intent to other apps on the phone, or receive a broadcast, as `am start`, `am broadcast` " +
-                "and `am startservice` would, which the shell here cannot: open a link, a map " +
+            "Send an Android intent to other apps on the phone, as `am start`, `am broadcast` " +
+                "and `am startservice` would, which the shell here cannot, or receive a broadcast, which `am` cannot: open a link, a map " +
                 "or a file in another app, share through the share sheet, start any app or " +
                 "activity by component, open a settings screen, dial, send a broadcast, start " +
                 "a service. With mode activity_result it waits for the app to answer -- a " +
@@ -125,11 +125,13 @@ class Tools(
                 "copied to a file under \$TMPDIR/send_intent and its rows queried. Mode sticky " +
                 "reads the current value of a sticky system broadcast -- the battery level and " +
                 "charging state ({\"mode\":\"sticky\",\"action\":\"android.intent.action.BATTERY_CHANGED\"}: " +
-                "extras level out of scale, status, plugged, temperature in tenths of a degree), " +
+                "extras level out of scale, status 2 charging 3 discharging 4 not charging 5 full, " +
+                "plugged 0 battery 1 AC 2 USB 4 wireless, temperature in tenths of a degree), " +
                 "dock state -- and mode receive waits for the next broadcast " +
                 "for an action (power connected, screen off, a package added with data_scheme " +
                 "package) and returns it; both answer the intent's action, data, categories and " +
-                "extras as JSON. Files are " +
+                "extras as JSON. A broadcast of an action the system does not protect may come " +
+                "from any app. Files are " +
                 "any absolute path this app can read; they go out as content:// URIs with a " +
                 "read grant (to a broadcast or service only when package or component names " +
                 "it; from Android 8 a broadcast's grant ends with the call, a service's lasts until the phone " +
@@ -144,7 +146,8 @@ class Tools(
                         "extras the receivers left), service, foreground_service; sticky (the " +
                         "broadcast the system keeps for action, answered at once) and receive (waits " +
                         "for the next broadcast for action, up to timeout_seconds) read instead of " +
-                        "sending, and take only action, categories, data_scheme and timeout_seconds."
+                        "sending, and take only action, categories (all must be on the broadcast), " +
+                        "data_scheme and timeout_seconds."
                 ))
                 .put("action", string("The action, as android.intent.action.VIEW."))
                 .put("data", string("The data URI. Not file://, which Android refuses to send: use data_file."))

@@ -321,7 +321,6 @@ sealed interface IntentOutcome {
 data class ReceivedIntent(
     val action: String? = null,
     val data: String? = null,
-    val type: String? = null,
     val categories: List<String> = emptyList(),
     val extras: Map<String, Any?> = emptyMap(),
 )
@@ -354,14 +353,15 @@ fun answerOf(outcome: IntentOutcome): Pair<String, Boolean> = when (outcome) {
         .toString(2) to false
     is IntentOutcome.Received -> receivedJson(outcome.intent).toString(2) to false
     is IntentOutcome.NoSticky -> ("No sticky broadcast is kept for ${outcome.action}: it is not sticky, or nothing has " +
-        "sent it since the phone started. Mode receive waits for the next one.") to true
-    is IntentOutcome.NothingReceived -> "No ${outcome.action} broadcast within ${outcome.seconds} s." to true
+        "sent it since the phone started, or the kept one does not match categories or data_scheme (a broadcast " +
+        "with data matches only its data_scheme). Mode receive waits for the next one.") to true
+    is IntentOutcome.NothingReceived -> ("No ${outcome.action} broadcast within ${outcome.seconds} s. A broadcast " +
+        "with data, as package:<name> for a package event, matches only when data_scheme names its scheme.") to true
 }
 
 fun receivedJson(intent: ReceivedIntent): JSONObject = JSONObject()
     .putOpt("action", intent.action)
     .putOpt("data", intent.data)
-    .putOpt("type", intent.type)
     .apply { if (intent.categories.isNotEmpty()) put("categories", JSONArray(intent.categories)) }
     .put("extras", jsonValue(intent.extras))
 

@@ -261,6 +261,8 @@ class IntentRequestTest {
             parse("""{"mode":"receive","action":"android.intent.action.PACKAGE_ADDED","categories":["c"],"data_scheme":"package","timeout_seconds":5}"""),
         )
         assertEquals(Mode.Sticky, parse("""{"mode":"sticky","action":"android.intent.action.BATTERY_CHANGED"}""").mode)
+        assertEquals(9, parse("""{"mode":"sticky","action":"a","timeout_seconds":9}""").timeoutSeconds)
+        assertEquals(null, parse("""{"mode":"receive","action":"a","data_scheme":" "}""").dataScheme)
     }
 
     @Test
@@ -289,14 +291,12 @@ class IntentRequestTest {
             ReceivedIntent(
                 action = "android.intent.action.BATTERY_CHANGED",
                 data = "package:x",
-                type = null,
                 categories = listOf("c"),
                 extras = mapOf("level" to 87, "present" to true, "technology" to "Li-ion", "nested" to mapOf("on" to 1L)),
             ),
         )
         assertEquals("android.intent.action.BATTERY_CHANGED", json.getString("action"))
         assertEquals("package:x", json.getString("data"))
-        assertFalse(json.has("type"))
         assertEquals("c", json.getJSONArray("categories").getString(0))
         val extras = json.getJSONObject("extras")
         assertEquals(87, extras.get("level"))

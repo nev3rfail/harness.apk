@@ -276,35 +276,41 @@ private suspend fun read(context: Context, request: IntentRequest, directory: Fi
     request.dataScheme?.let(filter::addDataScheme)
     val app = context.applicationContext
     val main = Handler(Looper.getMainLooper())
+    // A filter admits a broadcast whose categories are among its own, so one
+    // carrying none matches any; the categories asked for must all be there.
+    fun carries(intent: Intent) = intent.categories.orEmpty().containsAll(request.categories)
     if (request.mode == Mode.Sticky) {
         return ContextCompat.registerReceiver(app, null, filter, null, main, ContextCompat.RECEIVER_EXPORTED)
+            ?.takeIf(::carries)
             ?.let { IntentOutcome.Received(receivedOf(it, directory)) }
             ?: IntentOutcome.NoSticky(action)
     }
     var receiver: BroadcastReceiver? = null
-    try {
-        return withTimeoutOrNull<IntentOutcome>(request.timeoutSeconds * 1000L) {
+    val received = try {
+        withTimeoutOrNull(request.timeoutSeconds * 1000L) {
             suspendCancellableCoroutine { waiting ->
                 receiver = object : BroadcastReceiver() {
                     override fun onReceive(context: Context, intent: Intent) {
                         // A registration hands over the kept copy of a sticky
                         // broadcast at once; the next one is what is waited for.
-                        if (isInitialStickyBroadcast || !waiting.isActive) return
-                        waiting.resume(IntentOutcome.Received(receivedOf(intent, directory)))
+                        if (isInitialStickyBroadcast || !waiting.isActive || !carries(intent)) return
+                        waiting.resume(intent)
                     }
                 }
                 ContextCompat.registerReceiver(app, receiver, filter, null, main, ContextCompat.RECEIVER_EXPORTED)
             }
-        } ?: IntentOutcome.NothingReceived(action, request.timeoutSeconds)
+        }
     } finally {
         receiver?.let { runCatching { app.unregisterReceiver(it) } }
     }
+    // Read here, off the main thread: the extras may hold a bitmap to write.
+    return received?.let { IntentOutcome.Received(receivedOf(it, directory)) }
+        ?: IntentOutcome.NothingReceived(action, request.timeoutSeconds)
 }
 
 private fun receivedOf(intent: Intent, directory: File) = ReceivedIntent(
     action = intent.action,
     data = intent.dataString,
-    type = intent.type,
     categories = intent.categories?.sorted().orEmpty(),
     extras = intent.extras?.let { valuesOf(it, directory) }.orEmpty(),
 )
@@ -317,7 +323,8 @@ private fun receivedOf(intent: Intent, directory: File) = ReceivedIntent(
 private fun valuesOf(bundle: Bundle, directory: File): Map<String, Any?> =
     runCatching {
         bundle.keySet().associateWith { key ->
-            when (val value = bundle.get(key)) {
+            // One value that cannot be read, as another app's own class, spoils only itself.
+            when (val value = runCatching { bundle.get(key) }.getOrElse { "unreadable: ${it.message}" }) {
                 is Bundle -> valuesOf(value, directory)
                 is Intent -> value.toUri(0)
                 is Bitmap -> runCatching {

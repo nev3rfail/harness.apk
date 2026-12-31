@@ -53,10 +53,14 @@ Reach for these instead of printing something the terminal renders badly:
   `send_intent` also reads broadcasts, which `am` cannot: `sticky` answers the
   current value of a sticky system broadcast at once, and `receive` waits up to
   `timeout_seconds` for the next broadcast for an action (`data_scheme`
-  `package` for package events). Both take only `action`, `categories` and
-  `data_scheme`, and answer the intent's action, data, categories and typed
-  extras as JSON. The battery: `{"mode":"sticky","action":"android.intent.action.BATTERY_CHANGED"}`,
-  the percentage is `level` / `scale` * 100, `plugged` is 0 on battery,
+  `package` for package events, whose data is `package:<name>`; a broadcast
+  with data matches only with its scheme given). Both take only `action`,
+  `categories` (all must be on the broadcast) and `data_scheme` (and
+  `timeout_seconds` for `receive`), and answer the intent's action, data,
+  categories and typed extras as JSON. The battery:
+  `{"mode":"sticky","action":"android.intent.action.BATTERY_CHANGED"}`; the
+  percentage is `level * 100 / scale`; `status` is 2 charging, 3 discharging, 4
+  not charging, 5 full; `plugged` is 0 on battery, 1 AC, 2 USB, 4 wireless;
   `temperature` is in tenths of a degree. Sending `BATTERY_CHANGED` is refused:
   only the system sends it.
 - `notify_operator` raises a notification on the phone asking the operator to come
