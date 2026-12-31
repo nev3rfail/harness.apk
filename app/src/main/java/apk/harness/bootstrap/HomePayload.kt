@@ -82,6 +82,8 @@ val SHIPPED_AGENT_SCRIPTS = setOf(
     // These run ~/agents/claude.sh.
     "b96936cf72fc6701aaa3538e826c7a6e09c9189e37ed5b69ae0189c5cf7039c1",
     "d9487ea89f785d26813428622b8cea038095427f94d8d183f72c16d988c16a45",
+    // Sources ~/agents/claude.profile and calls `claude`.
+    "a19e0f5fbd3f6efa1578835d9fd9b6d30b4c1fbd498f192a6bab1193b69acedd",
 )
 
 /**
@@ -116,6 +118,17 @@ fun stageOperatorScript(name: String, shipped: Set<String>, open: (String) -> In
         }
     }
     script.setExecutable(true, true)
+}
+
+/**
+ * Appends [line] to [file] when no line of it is [line], making the file when
+ * it is absent. Everything already there stays as it is.
+ */
+fun ensureLine(file: File, line: String) {
+    val text = if (file.isFile) file.readText() else ""
+    if (text.lines().any { it == line }) return
+    val separator = if (text.isEmpty() || text.endsWith("\n")) "" else "\n"
+    file.appendText("$separator$line\n")
 }
 
 /**

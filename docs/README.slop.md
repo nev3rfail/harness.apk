@@ -170,20 +170,29 @@ arrives as `HARNESS_*` in the pty environment, so one copy serves every channel.
 
 - `launcher.sh` assembles the platform and runs `agent.sh`. App-owned, rewritten on every
   install.
-- `agents/claude.sh` starts Claude Code: the musl loader, behind the tracer on x86_64,
-  with `~/.local/bin/claude` as its program and a cross-session messaging socket of its
-  own under `$TMPDIR/cc-socks`: left to choose, Claude Code refuses any directory below
-  `/data/data`, which is owned by system. It exports `HARNESS_LOADER_PROGRAM` naming
-  `~/.local/bin/claude`, which the loader runs when Claude Code
-  runs its own executable -- the loader, as Claude Code sees it -- under a tool's name
-  (`ugrep`, `bfs`, `rg`) or with its own flags: every argument and `argv[0]` pass through.
-  Run by a path with that same program first, the loader takes it as the program.
-  `~/bin/claude` links to the script. App-owned, rewritten on every install.
-- `agent.sh` says which agent a tab runs: `~/agents/claude.sh --ide`, with `--continue`
-  when the directory has a conversation. The operator's: written when absent or when it
-  is still a copy the app shipped, and otherwise left alone. Deleting it restores the
-  shipped copy on the next launch.
-- `headless.sh` runs `agents/claude.sh` for the panel. App-owned.
+- `agents/claude.profile` defines two shell functions. `claude_exec` becomes Claude
+  Code: the musl loader, behind the tracer on x86_64, with `~/.local/bin/claude` as its
+  program and a cross-session messaging socket of its own under `$TMPDIR/cc-socks`, named
+  for the pid that becomes Claude Code: left to choose, Claude Code refuses any directory
+  below `/data/data`, which is owned by system. `claude` runs `claude_exec` in a subshell,
+  so a shell that calls it outlives it. `HARNESS_LOADER_PROGRAM` names
+  `~/.local/bin/claude`, which the loader runs when Claude Code runs its own executable --
+  the loader, as Claude Code sees it -- under a tool's name (`ugrep`, `bfs`, `rg`) or with
+  its own flags: every argument and `argv[0]` pass through. Run by a path with that same
+  program first, the loader takes it as the program. App-owned, rewritten on every
+  install; another agent is another profile beside it.
+- `~/.bashrc` gets one line that sources every `~/agents/*.profile`, added when missing.
+  The tab's bash reads it, and so does the snapshot Claude Code takes of the user's shell
+  for its Bash tool, which keeps the functions it defines.
+- `bin/claude` sources the profile and calls `claude_exec`, for whatever runs `claude` by
+  path: `env`, a script, another program. App-owned.
+- `agent.sh` says which agent a tab runs: it sources `~/agents/claude.profile` and calls
+  `claude --ide`, with `--continue` when the directory has a conversation. The
+  operator's: written when absent or when it is still a copy the app shipped, and
+  otherwise left alone. Deleting it restores the shipped copy on the next launch. A
+  device that has the older `agents/claude.sh` keeps it as a link to `bin/claude`.
+- `headless.sh` prints its pid and calls `claude_exec` for the panel, so that pid is
+  Claude Code's. App-owned.
 - `shell.sh` is the userland's bash with termux-exec preloaded, the tab's shell after the
   agent exits and `$SHELL` for programs that start one. App-owned.
 

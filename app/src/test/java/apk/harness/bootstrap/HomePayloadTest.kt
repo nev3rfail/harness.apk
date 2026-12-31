@@ -123,6 +123,33 @@ class HomePayloadTest {
     }
 
     @Test
+    fun `a missing line makes the file`() {
+        val file = File(folder.newFolder(), ".bashrc")
+
+        ensureLine(file, "the line")
+
+        assertEquals("the line\n", file.readText())
+    }
+
+    @Test
+    fun `a missing line is added after what is there`() {
+        val file = folder.newFile().apply { writeText("alias ll='ls -l'") }
+
+        ensureLine(file, "the line")
+
+        assertEquals("alias ll='ls -l'\nthe line\n", file.readText())
+    }
+
+    @Test
+    fun `a line already there is not added again`() {
+        val file = folder.newFile().apply { writeText("first\nthe line\nlast\n") }
+
+        ensureLine(file, "the line")
+
+        assertEquals("first\nthe line\nlast\n", file.readText())
+    }
+
+    @Test
     fun `the agent script in the assets is one the app knows it shipped`() {
         // A change to agent.sh adds its hash, so a device holding this copy
         // gets the next one rather than keeping it as an edit.

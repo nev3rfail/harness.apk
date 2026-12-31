@@ -26,8 +26,8 @@
 %%{init: {'flowchart': {'wrappingWidth': 540}}}%%
 flowchart TB
   l["launcher.sh<br/>assembles the platform; no abspath used here and below"]
-  a["agent.sh<br/>yours: picks the agent and its flags"]
-  k["agents/claude.sh<br/>the app's: starts claude from ~/.local/bin, where its own updater keeps it"]
+  a["agent.sh<br/>yours: sources the agent's profile and calls its function"]
+  k["agents/claude.profile<br/>the app's: the shell function claude, which starts it from ~/.local/bin,<br/>where its own updater keeps it; ~/.bashrc and ~/bin/claude source it too"]
   s["syscall-shim<br/>unpacked into the native library directory"]
   ld["ld-musl-&lt;arch&gt;.so.1<br/>run as a program, not named as PT_INTERP"]
   c["claude --ide<br/>launching a pristine claude binary from the upstream"]

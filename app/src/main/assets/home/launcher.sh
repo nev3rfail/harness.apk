@@ -21,13 +21,11 @@ export FORCE_HYPERLINK=1
 # Toybox: what there is to run without a userland.
 export SHELL=/system/bin/sh
 
-# A `claude` on PATH starts Claude Code through the script that knows how, for
-# a shell, a script or another program. ~/.local/bin is where Claude Code's
-# installer keeps the binary, which cannot be executed directly here, so it
-# comes after ~/bin: the installer's checks find it on PATH and `claude` still
-# resolves to the script.
-mkdir -p "$HARNESS_HOME/bin"
-ln -sfn "$HARNESS_HOME/agents/claude.sh" "$HARNESS_HOME/bin/claude"
+# ~/bin/claude starts Claude Code for whatever runs `claude` by path: a script,
+# `env`, another program. A shell that sourced the profiles has the function
+# `claude` first. ~/.local/bin is where Claude Code's installer keeps the
+# binary, which cannot be executed directly here, so it comes after ~/bin: the
+# installer's checks find it on PATH and `claude` still resolves to the script.
 export PATH="$HARNESS_HOME/bin:$HARNESS_HOME/.local/bin:$PATH"
 
 if [ -x "$HARNESS_PREFIX/bin/bash" ]; then

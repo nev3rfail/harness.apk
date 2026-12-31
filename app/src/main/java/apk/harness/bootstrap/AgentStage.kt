@@ -55,6 +55,15 @@ class AgentStage(private val context: Context) {
     /** The app-owned scripts, each executed by path. */
     private val scripts: List<File> = APP_SCRIPTS.map { File(home, it) }
 
+    /** Claude Code's shell functions, which agent.sh, headless.sh and ~/bin/claude source. */
+    private val profile: File = File(home, "agents/claude.profile")
+
+    /** `claude` for whatever runs it by path. */
+    private val claudeCommand: File = File(home, "bin/claude")
+
+    /** What started Claude Code before the profiles, on a device that has it. */
+    private val legacyLauncher: File = File(home, "agents/claude.sh")
+
     private val abi: String = Build.SUPPORTED_ABIS.first()
 
     /** The staged loader, or null on an architecture the app carries none for. */
@@ -188,16 +197,32 @@ class AgentStage(private val context: Context) {
         // deleted, or one still a copy the app shipped.
         stageOperatorScript(OPERATOR_SCRIPT, SHIPPED_AGENT_SCRIPTS, { context.assets.open(it) }, home)
 
-        if (!payloadDue(payload, installed) && scripts.all { it.isFile }) return
+        if (!payloadDue(payload, installed) && scripts.all { it.isFile } && profile.isFile) return
 
-        // The loader is the app's as the scripts are, and claude.sh relies on
+        // The loader is the app's as the scripts are, and the profile relies on
         // what this build's loader does, so an install brings it too.
         loader?.let { stage.mkdirs(); stageLoader(it) }
 
         home.mkdirs()
+        // Removed first, because a device can hold a symlink there, and a copy
+        // would write through it into whatever it names.
+        claudeCommand.delete()
         copyTree(HOME_TREE, overwrite = true)
         copyTree(SEED_TREE, overwrite = false)
         scripts.forEach { it.setExecutable(true, true) }
+
+        // agents/claude.sh started Claude Code before the profiles did, and an
+        // agent.sh of the operator's own may still run it, so where one is
+        // left it becomes a link to the command that does the same.
+        if (legacyLauncher.exists()) {
+            legacyLauncher.delete()
+            Os.symlink(claudeCommand.absolutePath, legacyLauncher.absolutePath)
+        }
+
+        // The tab's bash and the snapshot Claude Code takes for its Bash tool
+        // both read ~/.bashrc, which is the operator's: the line that sources
+        // the profiles is added to it when it is missing, and nothing else.
+        ensureLine(File(home, BASHRC), PROFILES_LINE)
 
         // Last, for the reason the binary's link is made last: a run that
         // failed halfway would otherwise report a staged payload.
@@ -296,8 +321,17 @@ class AgentStage(private val context: Context) {
         // App-owned beside the launcher, in the same tree: the panel's run
         // (headless.sh, whose argument contract and first stderr line the panel
         // reads; HARNESS_HEADLESS_SCRIPT in launcher.local.sh names another),
-        // the tab's shell, and what starts Claude Code.
-        val APP_SCRIPTS = listOf(LAUNCHER, "headless.sh", "shell.sh", "agents/claude.sh")
+        // the tab's shell, and `claude` by path.
+        val APP_SCRIPTS = listOf(LAUNCHER, "headless.sh", "shell.sh", "bin/claude")
+
+        const val BASHRC = ".bashrc"
+
+        // Sources every agent profile; an unmatched glob is the pattern itself,
+        // which the -r test passes over.
+        const val PROFILES_LINE =
+            "for harness_profile in \"\$HOME\"/agents/*.profile; do " +
+                "[ -r \"\$harness_profile\" ] && . \"\$harness_profile\"; done; " +
+                "unset harness_profile  # agent profiles, from the app"
 
         // Operator-owned: which agent a tab runs is what a device is expected
         // to change, and an edit stands until it is deleted.

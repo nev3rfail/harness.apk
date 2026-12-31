@@ -3,8 +3,9 @@
 # when it is absent or still a copy the app shipped, so an edit stands and
 # deleting it brings back the shipped one.
 #
-# The agents themselves are app-owned scripts under ~/agents, rewritten on every
-# install. To run another agent, add a script and exec it here.
+# The agents themselves are app-owned profiles under ~/agents, rewritten on every
+# install, each defining a shell function. To run another agent, drop in a
+# profile that defines one, source it here and call its function.
 
 # --continue reopens the most recent conversation in this directory, which is the
 # one the app resolves for a tab it opens itself. With nothing to continue it
@@ -33,4 +34,5 @@ if [ "$#" -eq 0 ]; then
     fi
 fi
 
-exec "$HOME/agents/claude.sh" --ide "$@"
+. "$HOME/agents/claude.profile"
+claude --ide "$@"
