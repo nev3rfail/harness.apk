@@ -140,7 +140,25 @@ one connected:
 
 ```sh
 adb-mdns -s 127.0.0.1:5555 install -r app/build/outputs/apk/debug/app-debug.apk
+adb-mdns -s 127.0.0.1:5555 shell cmd package compile -m verify -f <package>
+adb-mdns -s 127.0.0.1:5555 shell am force-stop <package>
 ```
+
+`<package>` is the installed channel's id, `dev.harness` for a debug build
+unless `-PharnessAppId` named another.
+
+The last two lines verify the app ahead of time and restart it. A debuggable
+build, which every channel of this app is, can be left after an install with
+no compiled or verified code: it runs from its APK, verifying every class at
+its first use, on the main thread for whatever is on screen, until the
+system's idle-time dexopt reaches it. A cold start of the app or of Ask
+Agent's panel then takes seconds. A process already running keeps running
+from the APK after the compile, and while the channel is the phone's
+assistant the system restarts its process right after the install, so the
+force-stop is what makes the next start use the verified code. Force-stopping
+the channel this agent runs in ends this session.
+`adb-mdns -s 127.0.0.1:5555 shell dumpsys package dexopt | grep -A2 '\[<package>\]'`
+shows the state: `run-from-apk` before, `verify` after.
 
 Several transports can be connected at once, so always pass `-s`. This also
 unlocks `logcat`, `dumpsys` and `am start`, which the app's own uid may not run.
