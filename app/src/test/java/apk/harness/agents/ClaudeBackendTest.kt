@@ -286,14 +286,30 @@ class ClaudeBackendTest {
     }
 
     @Test
-    fun `an MCP config is passed by absolute path`() {
-        // Relative, so the flag carries a path the CLI resolves from any
-        // working directory rather than the one the app was started in.
-        val config = File("panels.json")
+    fun `an MCP config is passed by absolute path, with settings standing down its names in projects`() {
+        val config = File(folder.root, "3.json")
+        config.writeText("""{"mcpServers":{"harness":{"type":"http","url":"http://127.0.0.1:1/mcp"}}}""")
+        val settings = File(folder.root, "3.settings.json")
+
         assertEquals(
-            listOf("--mcp-config", config.absolutePath),
+            listOf("--mcp-config", config.absolutePath, "--settings", settings.absolutePath),
             ClaudeBackend.mcpConfig(config),
         )
+        assertEquals(
+            listOf("harness"),
+            JSONObject(settings.readText()).getJSONArray("disabledMcpjsonServers").let { names ->
+                (0 until names.length()).map { names.getString(it) }
+            },
+        )
+    }
+
+    @Test
+    fun `a settings file that cannot be written is left off the command line`() {
+        val config = File(folder.root, "4.json")
+        // A directory where the settings file would go.
+        File(folder.root, "4.settings.json").mkdirs()
+
+        assertEquals(listOf("--mcp-config", config.absolutePath), ClaudeBackend.mcpConfig(config))
     }
 
     @Test

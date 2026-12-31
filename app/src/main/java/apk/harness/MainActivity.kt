@@ -135,25 +135,48 @@ class MainActivity : ComponentActivity() {
      */
     private var pendingOpen: OpenRequest? = null
 
-    /** A request waiting for the storage permission, run again when it is granted. */
-    @Volatile
+    /**
+     * A request waiting for the storage permission, run again when it is
+     * granted. Set and read on the main thread.
+     */
     private var awaitingGrant: OpenRequest.Open? = null
+
+    /** Whether the storage dialog is up, launched and not yet answered. On the main thread. */
+    private var asking = false
+
+    /** Whether the request waiting is a restore's, which never opens the settings. */
+    private var awaitingFromRestore = false
+
+    /**
+     * Whether a request arrived while the dialog was up. Bringing the activity
+     * forward for it ends the dialog with an empty answer, which then asks again
+     * for the request held.
+     */
+    private var replacedWhileAsking = false
 
     /**
      * The storage permission dialog a held request asks through.
      *
-     * The platform is asked again rather than the result being read, and a
-     * permission refused for good sends the operator to the app's settings, as
-     * the drawer's folder picker does.
+     * The platform is asked again rather than the result being read. An empty
+     * answer is a dialog nobody answered: it asks again when a newer request
+     * ended it, and otherwise does nothing. A refusal of a restore's request
+     * says nothing: a start is not the operator asking. A permission refused
+     * for good sends the operator to the app's settings, as the drawer's folder
+     * picker does.
      */
     private val storageGrant = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
-    ) { _ ->
+    ) { answer ->
+        asking = false
+        val replaced = replacedWhileAsking.also { replacedWhileAsking = false }
         val waiting = awaitingGrant ?: return@registerForActivityResult
         awaitingGrant = null
         val holder = tabs ?: return@registerForActivityResult
         when {
             holdsStorage(this) -> lifecycleScope.launch(Dispatchers.IO) { open(holder, waiting) }
+            answer.isEmpty() -> if (replaced) awaitGrant(waiting, awaitingFromRestore)
+            // The tab stays dormant, and each start's refusal says nothing.
+            awaitingFromRestore -> Unit
             !asksAgain(this) ->
                 if (runCatching { startActivity(appSettings(this)) }.isFailure) toast(NO_STORAGE)
             else -> toast(NO_STORAGE)
@@ -339,6 +362,7 @@ class MainActivity : ComponentActivity() {
         refuse = { message -> runOnUiThread { toast(message) } },
     ).also {
         tabs = it
+        it.screenInFront(lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
         val request = pendingOpen.also { pendingOpen = null }
         // Starting an agent binds a socket, stages the home and reads the
         // history, none of which belongs on the thread the screen is drawn on.
@@ -352,10 +376,13 @@ class MainActivity : ComponentActivity() {
                     restored = true
                     pendingOpen.also { pendingOpen = null }
                 }
-                when (next) {
-                    is OpenRequest.Open -> open(it, next)
-                    is OpenRequest.Refused -> runOnUiThread { toast(next.reason) }
-                    null -> Unit
+                // A screen that went away during the restore opens nothing.
+                if (!isDestroyed) {
+                    when (next) {
+                        is OpenRequest.Open -> open(it, next)
+                        is OpenRequest.Refused -> runOnUiThread { toast(next.reason) }
+                        null -> Unit
+                    }
                 }
             }
         }
@@ -363,7 +390,8 @@ class MainActivity : ComponentActivity() {
 
     /**
      * Opens the tabs a start begins with: the ones that were open, with the one
-     * in front running, or the app's own tab in the home when none were.
+     * used last running -- or the next that starts -- or the app's own tab in
+     * the home when none does.
      *
      * A request from another app, arriving with the start, makes every saved tab
      * come back dormant so the tab it asks for is the one that runs. A request
@@ -372,6 +400,10 @@ class MainActivity : ComponentActivity() {
      */
     private fun bringBack(tabs: AgentTabs, home: File, request: OpenRequest?) {
         val saved = readSaved(File(noBackupFilesDir, TABS_FILE))
+        // The agent of the tab used last may belong to the screen before this
+        // one and still be exiting: a reopen can come before it is gone, or
+        // before that screen's end.
+        saved?.front?.let { tabs.awaitLeftovers(setOf(it)) }
         val live = Roster.readNow().mapTo(HashSet()) { it.sessionId }
         val ownData = bothSpellings(this, dataDir)
         fun plan(allDormant: Boolean) = saved?.let {
@@ -391,16 +423,19 @@ class MainActivity : ComponentActivity() {
             is OpenRequest.Open -> {
                 plan(allDormant = true)?.let(tabs::restore)
                 if (open(tabs, request)) return
-                val front = plan(allDormant = false)?.start
-                if (front != null && tabs.openDormant(front.sessionId) != null) return
+                if (tabs.startFirst(plan(allDormant = false)?.startable.orEmpty())) return
                 tabs.openDefault()
                 return
             }
             null -> Unit
         }
         val plan = plan(allDormant = false)
-        if (plan != null && tabs.restore(plan)) return
-        tabs.openDefault()
+        if (plan == null || !tabs.restore(plan)) tabs.openDefault()
+        // The tab used last, held back by nothing but the storage permission:
+        // asked for now, and opened on a grant. A request from another app
+        // arriving while that dialog is up takes its place: one needing the
+        // grant is what a grant opens, and one opened at once drops it.
+        plan?.awaitingGrant?.let { awaitGrant(OpenRequest.Open(it.directory, it.sessionId), fromRestore = true) }
     }
 
     /**
@@ -426,8 +461,15 @@ class MainActivity : ComponentActivity() {
             runOnUiThread { toast("${request.directory} is not a directory.") }
             return false
         }
+        val opened = openIn(tabs, directory, request.session)
+        // A restore's tab still waiting on the grant would take the screen from
+        // this one when the grant arrives.
+        if (opened) runOnUiThread { if (awaitingFromRestore) awaitingGrant = null }
+        return opened
+    }
 
-        val session = request.session
+    /** Opens [session], or a conversation, in [directory], which is readable. */
+    private fun openIn(tabs: AgentTabs, directory: File, session: String?): Boolean {
         if (session != null) {
             if (tabs.show(session)) return true
             if (tabs.hasTab(session)) return tabs.openDormant(session) != null
@@ -439,12 +481,28 @@ class MainActivity : ComponentActivity() {
         return tabs.start(directory, directory.name, trusted = false) != null
     }
 
-    /** Holds [request] until the storage permission is granted, and asks for it. */
-    private fun awaitGrant(request: OpenRequest.Open): Boolean {
+    /**
+     * Holds [request] until the storage permission is granted, and asks for it.
+     *
+     * A request arriving while the dialog is up replaces the one held and
+     * launches nothing: the dialog's answer, or the empty answer of the dialog
+     * its arrival ended, carries it on.
+     */
+    private fun awaitGrant(request: OpenRequest.Open, fromRestore: Boolean = false): Boolean {
         // Held on the main thread, where the dialog's answer arrives.
         runOnUiThread {
+            // A screen that has gone has no dialog to show.
+            if (isDestroyed) return@runOnUiThread
             awaitingGrant = request
+            awaitingFromRestore = fromRestore
+            if (asking) {
+                replacedWhileAsking = true
+                return@runOnUiThread
+            }
+            // Set first: a permission already held answers inside the launch.
+            asking = true
             if (runCatching { storageGrant.launch(STORAGE) }.isFailure) {
+                asking = false
                 awaitingGrant = null
                 toast(NO_STORAGE)
             }
@@ -466,6 +524,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onPause() {
         super.onPause()
+        tabs?.screenInFront(false)
         showing()?.onPauseView()
         // The last moment the app is visible, and so the last one a start is
         // allowed in. A prompt sent and the phone pocketed turns busy a moment
@@ -477,6 +536,11 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         showing()?.onResumeView()
+        // Coming back to a chat answers its ask, as switching to it does.
+        tabs?.let {
+            it.screenInFront(true)
+            AgentService.clearAsk(this, it.activeKey.value)
+        }
         if (Work.count().isNotEmpty()) AgentService.request(this)
     }
 
@@ -745,12 +809,6 @@ private fun HarnessScreen(
     // copy show up in a drawer that stays open.
     var filesRevision by remember { mutableStateOf(0) }
     var expandedProjects by remember { mutableStateOf(emptySet<String>()) }
-    // Beside expansion rather than inside the tree: the drawer's composition is
-    // disposed when the drawer closes, and revealing lasts as long as expansion
-    // does, which is longer. Two sets rather than one carrying encoded entries,
-    // because `path in expandedProjects` is asked in three places and an encoded
-    // member would make every one of them wrong.
-    var revealedProjects by remember { mutableStateOf(emptySet<String>()) }
     val scope = rememberCoroutineScope()
 
     // Both pickers are the platform's, and both are remembered here rather than
@@ -800,7 +858,7 @@ private fun HarnessScreen(
     var awaitingStorage by remember { mutableStateOf<(() -> Unit)?>(null) }
     val storagePermission = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
-    ) { _ ->
+    ) { answer ->
         // A screen recreated while the dialog was up holds nothing, and the
         // folder picker is what it was most likely on its way to.
         val next = awaitingStorage ?: openFolder
@@ -808,9 +866,11 @@ private fun HarnessScreen(
         // The platform is asked again rather than the result being read. A
         // request the operator never answered -- a back press, a system dialog
         // taking the screen -- arrives as an empty answer, and an empty answer
-        // is one every permission in it passes.
+        // is one every permission in it passes; it does nothing.
         when {
             holdsStorage(context) -> next()
+
+            answer.isEmpty() -> Unit
 
             // Refused twice is refused for good: the platform stops drawing the
             // dialog, so a control that only asks again is one that does
@@ -1199,20 +1259,10 @@ private fun HarnessScreen(
                             (open.any { it.sessionId == sessionId } && open.size > 1)
                     },
                     expanded = expandedProjects,
-                    revealed = revealedProjects,
                     onToggle = { path ->
-                        if (path in expandedProjects) {
-                            expandedProjects = expandedProjects - path
-                            // Collapsing is how a reveal is put back, so a
-                            // project reopened comes back capped -- including
-                            // one the effect above force-opens, which only ever
-                            // adds to what is expanded.
-                            revealedProjects = revealedProjects - path
-                        } else {
-                            expandedProjects = expandedProjects + path
-                        }
+                        expandedProjects =
+                            if (path in expandedProjects) expandedProjects - path else expandedProjects + path
                     },
-                    onReveal = { path -> revealedProjects = revealedProjects + path },
                     // Opening a tab binds a socket, seeds a trust answer and
                     // may stage the agent's home, none of which belongs on the
                     // thread the tap arrived on. A chat whose transcript names

@@ -129,6 +129,17 @@ class RosterReadTest {
     }
 
     @Test
+    fun `a record whose process has exited and waits to be reaped is not running`() {
+        val sessions = folder.newFolder("sessions")
+        val proc = folder.newFolder("proc")
+        File(sessions, "7.json").writeText(record(7, "idle"))
+        alive(proc, 7)
+        File(proc, "7/stat").writeText(File(proc, "7/stat").readText().replace(") S ", ") Z "))
+
+        assertEquals(emptyList<RunningSession>(), readRoster(sessions, ClaudeBackend::parseRecord, ProcTable(proc)))
+    }
+
+    @Test
     fun `no directory is no roster`() {
         assertEquals(
             emptyList<RunningSession>(),

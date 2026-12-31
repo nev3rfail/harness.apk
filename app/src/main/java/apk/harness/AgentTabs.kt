@@ -60,6 +60,8 @@ data class AgentTab(
      * earlier screen would claim the new tab of the same key.
      */
     val tag: String,
+    /** When the operator last chose this tab or worked in it, as [SavedTab.usedAt] has it. */
+    val usedAt: Long = 0L,
 )
 
 /**
@@ -84,7 +86,9 @@ data class AgentTab(
  * The open tabs are kept in [savedFile] and come back with the next screen. A
  * tab can be dormant -- what `spec/088` calls parked: a conversation with a row
  * in the drawer and no agent yet, which starts when it is opened. A start brings
- * the tab that was in front back running and the rest back dormant.
+ * the tab used last back running and the rest back dormant. A tab is used when
+ * the operator chooses it -- from the drawer, a notification, a request -- and
+ * while its agent works on screen; a tab the app starts on its own is not.
  *
  * Every change to the tabs is made under one lock, because the roster arrives on
  * the thread that heard it while taps arrive on the main thread and tabs are
@@ -122,6 +126,8 @@ class AgentTabs(
     private val refuse: (String) -> Unit,
     /** The time on a clock that does not step, which a test replaces. */
     private val now: () -> Long = SystemClock::elapsedRealtime,
+    /** The wall-clock time a use is stamped with, which outlives the process. */
+    private val clock: () -> Long = System::currentTimeMillis,
 ) {
     private var nextKey = 1L
 
@@ -129,10 +135,33 @@ class AgentTabs(
 
     // Set by stopAll, under the lock, so a tab built while the agents were
     // being stopped is released rather than added to a list that is gone.
+    @Volatile
     private var stopped = false
 
     // What each tab knows about following its agent, by key.
     private val following = HashMap<Long, FollowState>()
+
+    // Whether each tab's agent was busy at the last roster, by key, so a turn
+    // is counted once, when it starts.
+    private val busy = HashMap<Long, Boolean>()
+
+    // Whether the screen is in front, and when it last left the front, on the
+    // clock that does not step.
+    @Volatile
+    private var inFront = false
+
+    @Volatile
+    private var leftFrontAt: Long? = null
+
+    /**
+     * Says whether the screen is in front. A turn starting in the tab on screen
+     * counts as use while it is, and for [SENT_SLACK_MS] after it leaves: a
+     * prompt sent just before home is pressed turns busy a moment later.
+     */
+    fun screenInFront(front: Boolean) {
+        if (inFront && !front) leftFrontAt = now()
+        inFront = front
+    }
 
     // The conversations whose agent is being started, held from the check that
     // no tab has them until the tab is added.
@@ -190,26 +219,70 @@ class AgentTabs(
     fun show(sessionId: String): Boolean = synchronized(lock) {
         val tab = tabFor(sessionId) ?: return false
         _activeKey.value = tab.key
+        stamp(tab.key)
         persist()
         true
     }
 
+    /** Marks the tab of [key] used now. Under the lock. */
+    private fun stamp(key: Long) {
+        val time = clock()
+        _tabs.value = _tabs.value.map { if (it.key == key) it.copy(usedAt = time) else it }
+    }
+
     /**
-     * Brings the saved tabs back as [plan] says: its tab to start, running, and
-     * the rest dormant. Answers whether a tab runs afterwards.
+     * Brings the saved tabs back as [plan] says: the first of its startable tabs
+     * that starts, running, and the rest dormant. Answers whether a tab runs
+     * afterwards.
      */
     fun restore(plan: RestorePlan): Boolean {
         synchronized(lock) {
             if (stopped) return false
-            // The tab to start is dormant until it starts, so a start that is
-            // refused leaves it where the others are rather than losing it.
-            _dormant.value = plan.dormant + listOfNotNull(plan.start)
+            // The tabs to start are dormant until one starts, so a start that is
+            // refused leaves its tab where the others are rather than losing it.
+            _dormant.value = plan.dormant + plan.startable
             // Written by the start that follows, which names the tab in front;
             // a write here would name none.
         }
         for (tab in plan.dropped) Log.i(TAG, "dropped the tab of ${tab.sessionId} in ${tab.directory}")
-        val start = plan.start ?: return false
-        return openDormant(start.sessionId) != null
+        return startFirst(plan.startable)
+    }
+
+    /**
+     * Starts the first of [tabs], all dormant, that starts, and answers whether
+     * one did. Not a use: the app chose it, not the operator.
+     */
+    fun startFirst(tabs: List<SavedTab>): Boolean =
+        tabs.any { openDormant(it.sessionId, chosen = false) != null }
+
+    /**
+     * Waits, up to [LEFTOVER_WAIT_MS], while any of [sessionIds] is live only in
+     * agents no tab of this screen holds, and answers whether none of them is
+     * live afterwards. A screen that has gone stops waiting and answers false.
+     *
+     * Such an agent carries the tag of a tab that is gone -- closed, or on a
+     * screen that went away -- and its terminal has been hung up, so it is on
+     * its way out: an agent at its prompt exits within a second. An agent with
+     * no tag read, or with the tag of a tab of this screen, is not on its way
+     * out and is not waited for. Off the main thread.
+     */
+    fun awaitLeftovers(sessionIds: Set<String>): Boolean {
+        val began = now()
+        var polls = 0
+        while (true) {
+            // A screen that went away while this waited starts nothing more.
+            if (stopped) return false
+            val holders = Roster.readNow().filter { it.sessionId in sessionIds }
+            if (holders.isEmpty()) {
+                if (polls > 0) Log.i(TAG, "waited ${now() - began} ms for an agent on its way out")
+                return true
+            }
+            val ours = _tabs.value.mapTo(HashSet()) { it.tag }
+            val exiting = holders.all { it.tag != null && it.tag !in ours }
+            if (!exiting || now() - began >= LEFTOVER_WAIT_MS) return false
+            Thread.sleep(LEFTOVER_POLL_MS)
+            polls++
+        }
     }
 
     /**
@@ -276,10 +349,14 @@ class AgentTabs(
         backendId: String,
         label: String,
         trusted: Boolean,
+        chosen: Boolean = true,
+        usedAt: Long = 0L,
     ): AgentTab? {
         synchronized(lock) {
+            if (stopped) return null
             tabFor(sessionId)?.let { existing ->
                 _activeKey.value = existing.key
+                if (chosen) stamp(existing.key)
                 persist()
                 return existing
             }
@@ -291,7 +368,7 @@ class AgentTabs(
             val arguments =
                 if (backend.hasTranscript(agent.home, sessionId)) backend.resume(sessionId)
                 else backend.start(sessionId)
-            return add(directory, sessionId, label, backend, arguments, trusted)
+            return add(directory, sessionId, label, backend, arguments, trusted, if (chosen) clock() else usedAt)
         } finally {
             synchronized(lock) { starting.remove(sessionId) }
         }
@@ -313,6 +390,7 @@ class AgentTabs(
             backend = backend,
             arguments = backend.start(sessionId),
             trusted = trusted,
+            usedAt = clock(),
         )
     }
 
@@ -337,12 +415,16 @@ class AgentTabs(
     /**
      * Starts the dormant tab of [sessionId] as a running one, in its own
      * directory. It is not trusted by being started: its directory came back
-     * from a file, and a restart is not a tap.
+     * from a file, and a restart is not a tap. [chosen] says the operator asked
+     * for it; otherwise it keeps the use it had.
      */
-    fun openDormant(sessionId: String): AgentTab? {
+    fun openDormant(sessionId: String, chosen: Boolean = true): AgentTab? {
         val saved = _dormant.value.firstOrNull { it.sessionId == sessionId } ?: return null
         // The start drops the dormant record once the tab is added.
-        return openConversation(File(saved.directory), saved.sessionId, saved.backend, saved.label, trusted = false)
+        return openConversation(
+            File(saved.directory), saved.sessionId, saved.backend, saved.label,
+            trusted = false, chosen = chosen, usedAt = saved.usedAt,
+        )
     }
 
     /**
@@ -414,7 +496,7 @@ class AgentTabs(
                 provisionalAt = now(),
             )
             _tabs.value = _tabs.value.map {
-                if (it.key == tab.key) it.copy(sessionId = chat.sessionId, label = chat.label) else it
+                if (it.key == tab.key) it.copy(sessionId = chat.sessionId, label = chat.label, usedAt = clock()) else it
             }
             persist()
         }
@@ -446,17 +528,25 @@ class AgentTabs(
             var changed = false
             val confirmed = HashSet<String>()
             val next = _tabs.value.map { tab ->
+                val agent = agentOf(tab.tag, roster)
                 val state = following[tab.key] ?: FollowState(tab.sessionId)
-                val outcome = followDecision(state, agentOf(tab.tag, roster), time)
+                val outcome = followDecision(state, agent, time)
                 following[tab.key] = outcome.state
                 if (outcome.confirmed) confirmed += outcome.state.sessionId
+                // A turn starting in the tab on screen while the screen is in
+                // front is the operator at work in it.
+                val working = agent?.status == BUSY
+                val started = working && busy[tab.key] != true
+                busy[tab.key] = working
+                val used = started && tab.key == _activeKey.value && inFrontAt(time, inFront, leftFrontAt)
                 val sessionId = outcome.state.sessionId
-                if (sessionId == tab.sessionId) return@map tab
+                if (sessionId == tab.sessionId && !used) return@map tab
                 changed = true
-                Log.i(TAG, "tab ${tab.key} follows its agent to session $sessionId")
+                if (sessionId != tab.sessionId) Log.i(TAG, "tab ${tab.key} follows its agent to session $sessionId")
                 tab.copy(
                     sessionId = sessionId,
                     label = if (outcome.moved) labelFor(tab.directory) else tab.label,
+                    usedAt = if (used) clock() else tab.usedAt,
                 )
             }
             if (changed) _tabs.value = next
@@ -475,7 +565,9 @@ class AgentTabs(
      * answer, and a leftover agent that will not exit ends with the app.
      */
     private fun liveElsewhere(sessionId: String): Boolean {
-        if (Roster.readNow().none { it.sessionId == sessionId }) return false
+        if (awaitLeftovers(setOf(sessionId))) return false
+        // A screen that went away while waiting tells nobody anything.
+        if (stopped) return true
         refuse(
             "That conversation is still open in an earlier agent. " +
                 "Force-stopping the app from Android's settings ends it.",
@@ -503,6 +595,7 @@ class AgentTabs(
 
             _tabs.value = remaining
             following.remove(key)
+            busy.remove(key)
             if (_activeKey.value == key) _activeKey.value = remaining.last().key
             persist()
             closing
@@ -539,6 +632,7 @@ class AgentTabs(
             stopped = true
             scope.cancel()
             following.clear()
+            busy.clear()
             _tabs.value.also { _tabs.value = emptyList() }
         }
         Roster.withdrawTabs(identities)
@@ -555,12 +649,14 @@ class AgentTabs(
     private fun persist() {
         if (stopped) return
         Roster.tabsChanged()
-        val running = _tabs.value.map { SavedTab(it.directory.absolutePath, it.sessionId, it.backend.id, it.label) }
-        val saved = SavedTabs(
-            generation = 0L,
-            front = active?.sessionId,
-            tabs = running + _dormant.value.filter { dormant -> running.none { it.sessionId == dormant.sessionId } },
-        )
+        val running = _tabs.value.map {
+            SavedTab(it.directory.absolutePath, it.sessionId, it.backend.id, it.label, it.usedAt)
+        }
+        val tabs = running + _dormant.value.filter { dormant -> running.none { it.sessionId == dormant.sessionId } }
+        // The tab used last; the one on screen while none has been used.
+        val onScreen = active?.sessionId
+        val front = tabs.maxWithOrNull(compareBy<SavedTab> { it.usedAt }.thenBy { it.sessionId == onScreen })
+        val saved = SavedTabs(generation = 0L, front = front?.sessionId, tabs = tabs)
         writer.offer(saved)
     }
 
@@ -575,6 +671,7 @@ class AgentTabs(
         backend: AgentBackend,
         arguments: List<String>,
         trusted: Boolean,
+        usedAt: Long = 0L,
     ): AgentTab? {
         // Refused where it would reach the CLI's command line. Every place an id
         // enters the app checks it; this is the one after all of them.
@@ -584,8 +681,13 @@ class AgentTabs(
         }
 
         // The key is settled first: the editor and the panel config are both
-        // bound to it, and both are built before the agent starts.
-        val key = synchronized(lock) { nextKey++ }
+        // bound to it, and both are built before the agent starts. A screen
+        // that has gone starts nothing: its next screen may be about to resume
+        // the same conversation.
+        val key = synchronized(lock) {
+            if (stopped) return null
+            nextKey++
+        }
         val tag = UUID.randomUUID().toString()
 
         // Built outside the lock: the editor binds a socket and the session may
@@ -606,7 +708,7 @@ class AgentTabs(
             trusted = trusted,
         )
 
-        val tab = AgentTab(key, sessionId, directory, label, backend, session, editor, tag)
+        val tab = AgentTab(key, sessionId, directory, label, backend, session, editor, tag, usedAt)
         val added = synchronized(lock) {
             if (stopped || tabFor(sessionId) != null) return@synchronized false
             _tabs.value = _tabs.value + tab
@@ -650,5 +752,25 @@ class AgentTabs(
 
         /** Past the provisional wait, so the run after it finds the wait over. */
         const val PROVISIONAL_SLACK_MS = 100L
+
+        /** How long a conversation held by an agent on its way out is waited for. */
+        const val LEFTOVER_WAIT_MS = 5_000L
+
+        /** How often the roster is read while waiting for one. */
+        const val LEFTOVER_POLL_MS = 100L
+
+        /** The status a record carries while its agent is on a turn. */
+        const val BUSY = "busy"
     }
 }
+
+/**
+ * Whether a turn starting at [time] counts as the operator's: the screen is in
+ * front, or [leftFrontAt] -- when it last left the front, null for never -- is
+ * less than [SENT_SLACK_MS] before it.
+ */
+internal fun inFrontAt(time: Long, inFront: Boolean, leftFrontAt: Long?): Boolean =
+    inFront || (leftFrontAt != null && time - leftFrontAt < SENT_SLACK_MS)
+
+/** How long after the screen leaves the front a turn starting still counts as use. */
+internal const val SENT_SLACK_MS = 5_000L

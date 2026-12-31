@@ -236,10 +236,9 @@ class AgentService : Service() {
          *
          * One id per chat, so a second ask from the same chat replaces the first
          * and asks from different chats stand side by side: a chat is where a tap
-         * lands, so two rows for one chat are two taps to the same place.
-         * `setOnlyAlertOnce` is the rate limit that comes with that, with no clock
-         * and no bookkeeping -- a live id updates its text in silence and alerts
-         * again only once the person has dismissed or tapped it.
+         * lands, so two rows for one chat are two taps to the same place. Every
+         * ask alerts, the one replacing a standing ask included: an agent asks
+         * again because the first went unanswered.
          *
          * [sessionId] is the conversation a tap lands on. Null is an ask with no
          * chat behind it, which opens the app on whatever it was showing.
@@ -268,7 +267,6 @@ class AgentService : Service() {
                 .setSmallIcon(android.R.drawable.stat_notify_chat)
                 .setContentIntent(tap)
                 .setAutoCancel(true)
-                .setOnlyAlertOnce(true)
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
                 // What a heads-up is made of before a channel carried importance.
                 @Suppress("DEPRECATION")
