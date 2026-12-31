@@ -130,11 +130,41 @@ class SelectionTest {
     }
 
     @Test
-    fun `a tap on a unit the selection covers drops the selection`() {
+    fun `a tap on the first of two selected rows leaves the second selected`() {
+        // A table at lines 2..7: header and divider, then a row per line.
+        val apple = itemUnit(0, Item(4..4, emptyList()))
+        val banana = itemUnit(0, Item(5..5, emptyList()))
+        val held = pointAt("/doc.md", apple, Selection("/doc.md", 4, 4), banana, anchoring = false)
+        assertEquals(Selection("/doc.md", 4, 5), held)
+        assertEquals(
+            Selection("/doc.md", 5, 5),
+            pointAt("/doc.md", apple, held, apple, anchoring = false),
+        )
+    }
+
+    @Test
+    fun `a tap on the last of two selected items leaves the first selected`() {
+        val first = itemUnit(1, Item(9..9, emptyList()))
+        val second = itemUnit(1, Item(10..10, emptyList()))
+        assertEquals(
+            Selection("/doc.md", 9, 9),
+            pointAt("/doc.md", first, Selection("/doc.md", 9, 10), second, anchoring = false),
+        )
+    }
+
+    @Test
+    fun `a tap on the only selected unit drops the selection`() {
         val target = unitOf(1, Spanned(MarkdownBlock.Prose("b"), 4..5))
-        val held = Selection("/doc.md", 2, 9)
-        val anchor = unitOf(0, Spanned(MarkdownBlock.Prose("a"), 2..3))
-        assertEquals(null, pointAt("/doc.md", anchor, held, target, anchoring = false))
+        assertNull(pointAt("/doc.md", target, Selection("/doc.md", 4, 5), target, anchoring = false))
+    }
+
+    @Test
+    fun `a tap on a selected fence line at an edge drops that line alone`() {
+        val fence = Spanned(MarkdownBlock.Code("kotlin", "a\nb\nc"), 10..14)
+        assertEquals(
+            Selection("/doc.md", 12, 13),
+            pointAt("/doc.md", null, Selection("/doc.md", 11, 13), fenceUnit(0, fence, 0), anchoring = false),
+        )
     }
 
     @Test
@@ -231,12 +261,88 @@ class SelectionTest {
     }
 
     @Test
-    fun `a tap on a child of a selected parent drops the selection`() {
-        val child = itemUnit(2, Item(5..5, emptyList()))
-        val held = Selection("/doc.md", 4, 6)
-        // The child lands inside the selection, so the tap drops it rather than
-        // narrowing to the child. Taking the child is a long press.
-        assertNull(pointAt("/doc.md", null, held, child, anchoring = false))
+    fun `a tap on a middle unit keeps the side holding the anchor below it`() {
+        val anchor = itemUnit(0, Item(7..7, emptyList()))
+        val middle = itemUnit(0, Item(5..5, emptyList()))
+        assertEquals(
+            Selection("/doc.md", 6, 7),
+            pointAt("/doc.md", anchor, Selection("/doc.md", 4, 7), middle, anchoring = false),
+        )
+    }
+
+    @Test
+    fun `a tap on a middle unit keeps the side holding the anchor above it`() {
+        val anchor = itemUnit(0, Item(4..4, emptyList()))
+        val middle = itemUnit(0, Item(6..6, emptyList()))
+        assertEquals(
+            Selection("/doc.md", 4, 5),
+            pointAt("/doc.md", anchor, Selection("/doc.md", 4, 7), middle, anchoring = false),
+        )
+    }
+
+    @Test
+    fun `a tap on a middle unit with no anchor keeps the side above`() {
+        val middle = itemUnit(0, Item(6..6, emptyList()))
+        assertEquals(
+            Selection("/doc.md", 4, 5),
+            pointAt("/doc.md", null, Selection("/doc.md", 4, 7), middle, anchoring = false),
+        )
+    }
+
+    @Test
+    fun `a tap on a child of a selected parent takes the child out`() {
+        val parent = itemUnit(2, Item(4..6, listOf(Item(5..5, emptyList()), Item(6..6, emptyList()))))
+        val child = itemUnit(2, Item(6..6, emptyList()))
+        assertEquals(
+            Selection("/doc.md", 4, 5),
+            pointAt("/doc.md", parent, Selection("/doc.md", 4, 6), child, anchoring = false),
+        )
+    }
+
+    @Test
+    fun `a moved edge skips the blank line between two paragraphs`() {
+        val doc = "a\nb\n\nc\nd\n"
+        val selectable = selectableIn(markdownBlocks(doc))
+        val first = unitOf(0, Spanned(MarkdownBlock.Prose("a\nb"), 0..1))
+        assertEquals(
+            Selection("/doc.md", 3, 4),
+            pointAt("/doc.md", first, Selection("/doc.md", 0, 4), first, anchoring = false, selectable),
+        )
+    }
+
+    @Test
+    fun `a side holding only a fence's marker is no side`() {
+        val doc = "```\nx\ny\n```\n"
+        val blocks = markdownBlocks(doc)
+        val selectable = selectableIn(blocks)
+        // The selection holds the opening marker and the first body line; the
+        // line taken out leaves the marker alone, which nothing can point at.
+        assertNull(
+            pointAt("/doc.md", null, Selection("/doc.md", 0, 1), fenceUnit(0, blocks[0], 0), anchoring = false, selectable),
+        )
+    }
+
+    @Test
+    fun `the lines of a closed fence that answer are its body lines`() {
+        val selectable = selectableIn(markdownBlocks("```\nx\ny\n```\n"))
+        assertEquals(listOf(false, true, true, false), (0..3).map(selectable))
+    }
+
+    @Test
+    fun `a tap above a restored selection keeps all of it`() {
+        val target = unitOf(0, Spanned(MarkdownBlock.Prose("a"), 0..1))
+        assertEquals(
+            Selection("/doc.md", 0, 9),
+            pointAt("/doc.md", null, Selection("/doc.md", 4, 9), target, anchoring = false),
+        )
+    }
+
+    @Test
+    fun `an anchor is held only while the selection holds all of it`() {
+        val parent = itemUnit(2, Item(4..6, emptyList()))
+        assert(Selection("/doc.md", 4, 6).holds(parent))
+        assert(!Selection("/doc.md", 4, 5).holds(parent))
+        assert(!(null as Selection?).holds(parent))
     }
 
     @Test

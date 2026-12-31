@@ -1,7 +1,9 @@
 package apk.harness.ide
 
 import apk.harness.ui.Item
+import apk.harness.ui.MarkdownBlock
 import apk.harness.ui.Spanned
+import apk.harness.ui.bodyLineCount
 import org.json.JSONObject
 
 /**
@@ -19,7 +21,7 @@ data class Selection(val path: String, val first: Int, val last: Int)
  * [block] is its index in the document's blocks and [line] is a line inside a
  * block that answers per line -- a fence's body line, or a list item's own first
  * line -- or null for the block taken whole. Two units are the same unit when
- * both agree, which is what makes tapping the selected one clear it.
+ * both agree, so two touches on one unit point at the same thing.
  */
 data class Unit(val block: Int, val line: Int?, val lines: IntRange)
 
@@ -94,12 +96,21 @@ fun Selection.label(lineOffset: Int?): String? {
  * The rule for one point, in the one place both halves of it can be seen. A long
  * press ([anchoring]) takes the unit alone and is where the anchor is dropped. A
  * tap extends from the anchor to the unit, and a tap on a unit the selection
- * already covers drops the selection -- which is why this is decided here and
- * not in a block: a block knows it was pointed at and nothing else.
+ * already covers takes that unit out of it -- which is why this is decided here
+ * and not in a block: a block knows it was pointed at and nothing else.
+ *
+ * The selection is one range, because one range is what the wire carries, so a
+ * unit is taken out by moving an edge. A unit at an edge moves that edge past
+ * it. A unit with selected lines on both sides leaves the side that holds the
+ * anchor: the anchor is one end of every range a tap makes, so the tap pulls the
+ * free end back to before the unit, and the side above when there is no anchor.
+ * A moved edge stops on a line [selectable] answers for, so a range never starts
+ * or ends on a blank line between blocks or on a fence's marker, and a side
+ * holding no such line is no side at all.
  *
  * [anchor] is null after a restore, which brings a selection back without the
- * run of pointing that made it. The selection's own first line stands in, so the
- * first tap extends from where the selection starts.
+ * run of pointing that made it, and after a tap took the anchor's unit out. A
+ * tap then extends the selection to take in the unit and keeps all it held.
  */
 fun pointAt(
     path: String,
@@ -107,18 +118,48 @@ fun pointAt(
     selection: Selection?,
     target: Unit,
     anchoring: Boolean,
+    selectable: (Int) -> Boolean = { true },
 ): Selection? {
     val alone = Selection(path, target.lines.first, target.lines.last)
     if (anchoring) return alone
-    if (selection != null && target.lines.first >= selection.first &&
-        target.lines.last <= selection.last
-    ) {
-        return null
+    if (selection != null && selection.holds(target)) {
+        val above = (selection.first until target.lines.first).trimmed(selectable)
+        val below = (target.lines.last + 1..selection.last).trimmed(selectable)
+        val kept = when {
+            above == null -> below
+            below == null -> above
+            anchor != null && anchor.lines.first > target.lines.last -> below
+            else -> above
+        }
+        return kept?.let { Selection(path, it.first, it.last) }
     }
-    val from = anchor?.lines ?: selection?.let { it.first..it.first } ?: return alone
+    val from = anchor?.lines ?: selection?.let { it.first..it.last } ?: return alone
     val span = minOf(from.first, target.lines.first)..maxOf(from.last, target.lines.last)
     return Selection(path, span.first, span.last)
 }
+
+/** This range with each end moved in to a [selectable] line, or null when it holds none. */
+private fun IntRange.trimmed(selectable: (Int) -> Boolean): IntRange? {
+    val from = firstOrNull(selectable) ?: return null
+    return from..reversed().first(selectable)
+}
+
+/**
+ * Whether a line of a document belongs to a unit a person can point at: any
+ * line of a block, except a fence's own markers, which no touch can land on.
+ */
+fun selectableIn(blocks: List<Spanned>): (Int) -> Boolean {
+    val lines = blocks.map { spanned ->
+        val code = spanned.block as? MarkdownBlock.Code ?: return@map spanned.lines
+        val body = spanned.lines.first + 1
+        body..minOf(body + bodyLineCount(code.text) - 1, spanned.lines.last)
+    }
+    return { line -> lines.any { line in it } }
+}
+
+/** Whether [unit] is held whole by [selection], which is when it can stay the anchor. */
+fun Selection?.holds(unit: Unit): Boolean =
+    this != null && unit.lines.first >= first && unit.lines.last <= last
 
 /**
  * The lines of [fence]'s body that [lines] covers, or null when it covers none.

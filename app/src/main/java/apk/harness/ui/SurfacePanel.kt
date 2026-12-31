@@ -48,8 +48,10 @@ import androidx.compose.ui.viewinterop.AndroidView
 import apk.harness.ide.DiffDecision
 import apk.harness.ide.Selection
 import apk.harness.ide.Surface
+import apk.harness.ide.holds
 import apk.harness.ide.label
 import apk.harness.ide.pointAt
+import apk.harness.ide.selectableIn
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.osmdroid.config.Configuration
@@ -334,8 +336,8 @@ private fun Prose(
 ) {
     // The anchor is meaningful only while one run of pointing lasts, so it is
     // remembered here and goes when this composition does. A restored document
-    // arrives with a selection and no anchor, and pointAt reads the selection's
-    // own first line in its place.
+    // arrives with a selection and no anchor, and pointAt extends the selection
+    // itself in its place.
     var anchor by remember(document.path) { mutableStateOf<apk.harness.ide.Unit?>(null) }
 
     // Split and read off the main thread, once per version of the document. The
@@ -348,6 +350,7 @@ private fun Prose(
         prepared = withContext(Dispatchers.Default) { prepare(document.markdown) }
     }
     val ready = prepared ?: return
+    val selectable = remember(ready) { selectableIn(ready.blocks) }
     // Made once the pieces exist, so the position it starts at lands on a list
     // that has them, and kept for the file across new versions of it.
     val state = remember(document.path) { LazyListState(scroll.piece, scroll.offset) }
@@ -366,14 +369,11 @@ private fun Prose(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
         selected = selection?.let { it.first..it.last },
         onPoint = { unit, anchoring ->
-            val next = pointAt(document.path, anchor, selection, unit, anchoring)
-            // A long press is where the anchor is dropped, and a tap that
-            // dropped the selection ended the run of pointing it belonged to.
-            anchor = when {
-                anchoring -> unit
-                next == null -> null
-                else -> anchor
-            }
+            val next = pointAt(document.path, anchor, selection, unit, anchoring, selectable)
+            // A long press is where the anchor is dropped. An anchor the
+            // selection no longer holds whole was taken out of it, and a tap
+            // extending from it would put it back.
+            anchor = if (anchoring) unit else anchor?.takeIf { next.holds(it) }
             onSelect(next)
         },
         openExternal = openExternal,
