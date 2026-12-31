@@ -172,9 +172,10 @@ arrives as `HARNESS_*` in the pty environment, so one copy serves every channel.
   install.
 - `agents/claude.profile` defines two shell functions. `claude_exec` becomes Claude
   Code: the musl loader, behind the tracer on x86_64, with `~/.local/bin/claude` as its
-  program and a cross-session messaging socket of its own under `$TMPDIR/cc-socks`, named
-  for the pid that becomes Claude Code: left to choose, Claude Code refuses any directory
-  below `/data/data`, which is owned by system. `claude` runs `claude_exec` in a subshell,
+  program. Cross-session messaging stays off: left to choose its socket directory, Claude
+  Code refuses any directory below `/data/data`, which is owned by system, and says so as
+  it starts; the agents view it would serve starts a daemon fleet heavy enough to have
+  Android reclaim the app. `claude` runs `claude_exec` in a subshell,
   so a shell that calls it outlives it. `HARNESS_LOADER_PROGRAM` names
   `~/.local/bin/claude`, which the loader runs when Claude Code runs its own executable --
   the loader, as Claude Code sees it -- under a tool's name (`ugrep`, `bfs`, `rg`) or with
