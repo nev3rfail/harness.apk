@@ -109,8 +109,8 @@ never reach the PLT, so nothing outside the library can redirect them. The loade
 therefore built with the staged directory compiled in, and the app writes the resolver
 file there. Every channel's application id is the same eleven characters, so the staged
 copy of the loader is retargeted byte for byte at whichever one is running. The `dns`
-module goes through the runtime's own c-ares instead, which is named directly by a preload
-the app writes and points `BUN_OPTIONS` at. Releases after 2.1.246 ignore the flags in
+module goes through the runtime's own c-ares instead, which a preload the app writes points
+at the resolvers; `BUN_OPTIONS` names the preload. Releases after 2.1.246 ignore the flags in
 `BUN_OPTIONS` and warn as they start; on x86_64 the tracer's `/etc` redirect still answers
 their c-ares, and on aarch64 it finds no resolver file. `fetch` is unaffected.
 
@@ -169,12 +169,12 @@ arrives as `HARNESS_*` in the pty environment, so one copy serves every channel.
 - `launcher.sh` assembles the platform and runs `agent.sh`. App-owned, rewritten on every
   install.
 - `agents/claude.sh` starts Claude Code: the musl loader, behind the tracer on x86_64,
-  with `~/.local/bin/claude` as its program, and the `BUN_OPTIONS` preload.
-  `HARNESS_LOADER_PROGRAM` names that same path. With it set the loader runs that program with every
-  argument and `argv[0]` as given, so Claude Code's own executable -- the loader, as Claude
-  Code sees it -- also answers when Claude Code runs it under a tool's name (`ugrep`,
-  `bfs`, `rg`) or with its own flags. Run by a path with that same program first, the
-  loader takes it as the program. `~/bin/claude` links to the script. App-owned, rewritten on every install.
+  with `~/.local/bin/claude` as its program, and the `BUN_OPTIONS` preload. It exports
+  `HARNESS_LOADER_PROGRAM` naming that same path, which the loader runs when Claude Code
+  runs its own executable -- the loader, as Claude Code sees it -- under a tool's name
+  (`ugrep`, `bfs`, `rg`) or with its own flags: every argument and `argv[0]` pass through.
+  Run by a path with that same program first, the loader takes it as the program.
+  `~/bin/claude` links to the script. App-owned, rewritten on every install.
 - `agent.sh` says which agent a tab runs: `~/agents/claude.sh --ide`, with `--continue`
   when the directory has a conversation. The operator's: written when absent or when it
   is still a copy the app shipped, and otherwise left alone. Deleting it restores the

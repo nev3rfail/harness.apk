@@ -85,8 +85,8 @@ val SHIPPED_AGENT_SCRIPTS = setOf(
 )
 
 /**
- * Writes [name] into [into] from the assets root when it is absent or still
- * byte for byte one of the [shipped] copies.
+ * Writes [name] into [into] from the assets root when it is absent or byte
+ * for byte one of the other [shipped] copies.
  *
  * Any other content is the operator's and is left exactly as it is, so an edit
  * made on the device stands and deleting the file is how the device asks for
@@ -96,12 +96,25 @@ val SHIPPED_AGENT_SCRIPTS = setOf(
  */
 fun stageOperatorScript(name: String, shipped: Set<String>, open: (String) -> InputStream, into: File) {
     val script = File(into, name)
-    // A copy that is already the current one is not rewritten: a shell in
-    // another tab may be reading it.
+    // A shell in another tab may be reading it, so a copy that is already the
+    // current one is not rewritten, and a replacement is renamed over it.
     val current = open(name).use { it.readBytes() }
     val replace = !script.isFile ||
         (sha256(script) in shipped && !script.readBytes().contentEquals(current))
-    if (replace) script.writeBytes(current)
+    if (replace) {
+        val partial = File.createTempFile(name, ".tmp", into)
+        try {
+            partial.writeBytes(current)
+            // A rename replaces the target on Android; a filesystem that
+            // refuses that gets the target deleted first.
+            if (!partial.renameTo(script)) {
+                script.delete()
+                check(partial.renameTo(script)) { "could not rename ${partial.name}" }
+            }
+        } finally {
+            partial.delete()
+        }
+    }
     script.setExecutable(true, true)
 }
 

@@ -108,6 +108,8 @@ class AgentStage(private val context: Context) {
             Os.symlink(fetched.absolutePath, binary.absolutePath)
         }
         File(stage, LEGACY_VERSION_NAME).delete()
+        // With a link already there, a binary left in the old place is unused.
+        legacyBinary.delete()
     }
 
     /**
@@ -117,13 +119,13 @@ class AgentStage(private val context: Context) {
     private fun fetchBinary(onProgress: (BootstrapProgress) -> Unit): File {
         // Its stamp was written after its checksum was verified, so a binary
         // stamped with the pinned version moves in without the network.
+        // The stamp outlives the move until the link is made, so a run that
+        // failed after moving it finds the binary in [versions] instead.
         val legacyStamp = File(stage, LEGACY_VERSION_NAME)
-        if (legacyBinary.isFile &&
-            legacyStamp.takeIf { it.isFile }?.readText()?.trim() == AGENT_VERSION
-        ) {
+        if (legacyStamp.takeIf { it.isFile }?.readText()?.trim() == AGENT_VERSION) {
             versions.mkdirs()
             val moved = File(versions, AGENT_VERSION)
-            if (legacyBinary.renameTo(moved)) {
+            if (moved.isFile || (legacyBinary.isFile && legacyBinary.renameTo(moved))) {
                 moved.setExecutable(true, false)
                 return moved
             }
@@ -224,9 +226,13 @@ class AgentStage(private val context: Context) {
         val directory = destination.parentFile!!.apply { mkdirs() }
         // Unique, because an install and a session start may stage at once.
         val partial = File.createTempFile(destination.name, ".tmp", directory)
-        partial.writeBytes(image)
-        partial.setExecutable(true, true)
-        check(partial.renameTo(destination)) { "could not rename ${partial.name}" }
+        try {
+            partial.writeBytes(image)
+            partial.setExecutable(true, true)
+            check(partial.renameTo(destination)) { "could not rename ${partial.name}" }
+        } finally {
+            partial.delete()
+        }
     }
 
     /**
