@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface as MaterialSurface
@@ -31,13 +32,17 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import apk.harness.agents.RunningSession
@@ -100,7 +105,7 @@ fun SessionTree(
             HorizontalDivider()
 
             LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f)) {
-                items(rows, key = { it.id }) { row ->
+                items(rows, key = { it.id }, contentType = { it::class }) { row ->
                     when (row) {
                         is SessionRow.ProjectRow -> ProjectEntry(
                             row = row,
@@ -111,23 +116,67 @@ fun SessionTree(
                             onNew = { onNewChat(row.project) },
                         )
 
-                        is SessionRow.ChatRow -> ChatEntry(
-                            row = row,
-                            agent = running[row.chat.sessionId],
-                            paused = running[row.chat.sessionId]?.tag in paused,
-                            isCurrent = row.chat.sessionId == current,
-                            hasTab = row.chat.sessionId in openTabs,
-                            canClose = canClose(row.chat.sessionId),
-                            onClick = { onOpenChat(row.project, row.chat) },
-                            onContinue = { onContinueHere(row.project, row.chat) },
-                            onClose = { onCloseChat(row.chat) },
-                        )
+                        is SessionRow.ChatsRow -> ChatBox(row, current) { chat ->
+                            ChatEntry(
+                                row = chat,
+                                agent = running[chat.chat.sessionId],
+                                paused = running[chat.chat.sessionId]?.tag in paused,
+                                isCurrent = chat.chat.sessionId == current,
+                                hasTab = chat.chat.sessionId in openTabs,
+                                canClose = canClose(chat.chat.sessionId),
+                                onClick = { onOpenChat(chat.project, chat.chat) },
+                                onContinue = { onContinueHere(chat.project, chat.chat) },
+                                onClose = { onCloseChat(chat.chat) },
+                            )
+                        }
                     }
                 }
             }
             HorizontalDivider()
             TextButton(onClick = onAskAgent) { Text("Ask Agent") }
         }
+    }
+}
+
+/**
+ * A project's chats in a box of their own.
+ *
+ * Up to [BOX_CHATS] chats are drawn at their natural height. More scroll inside
+ * a box as tall as its first [BOX_CHATS] chats, each one line or two, measured
+ * every pass; only the rows in view are composed, and the first ones once more
+ * to measure. A box first drawn opens with [current] at its top when it lies
+ * below the first [BOX_CHATS], and afterwards keeps its own position. A drag
+ * or a fling on the box scrolls it until its edge and then the drawer, as
+ * nested scrolling hands the rest of a scroll to the list around it.
+ */
+@Composable
+private fun ChatBox(
+    row: SessionRow.ChatsRow,
+    current: String?,
+    entry: @Composable (ChatRow) -> Unit,
+) {
+    if (row.chats.size <= BOX_CHATS) {
+        Column { row.chats.forEach { key(it.id) { entry(it) } } }
+        return
+    }
+    val list = rememberLazyListState(
+        // Only a chat below the first ones moves the box off its top.
+        initialFirstVisibleItemIndex =
+            row.chats.indexOfFirst { it.chat.sessionId == current }.takeIf { it >= BOX_CHATS } ?: 0,
+    )
+    // The first chats are composed and measured but never placed, so the box
+    // takes their height whatever it shows, in the text size of the moment.
+    SubcomposeLayout(modifier = Modifier.fillMaxWidth()) { constraints ->
+        val loose = constraints.copy(minHeight = 0, maxHeight = Constraints.Infinity)
+        val height = subcompose(BoxSlot.Measure) {
+            row.chats.take(BOX_CHATS).forEach { key(it.id) { entry(it) } }
+        }.sumOf { it.measure(loose).height }
+        val box = subcompose(BoxSlot.List) {
+            LazyColumn(state = list, modifier = Modifier.fillMaxWidth()) {
+                items(row.chats, key = { it.id }) { chat -> entry(chat) }
+            }
+        }.map { it.measure(constraints.copy(minHeight = height, maxHeight = height)) }
+        layout(constraints.maxWidth, height) { box.forEach { it.place(0, 0) } }
     }
 }
 
@@ -155,6 +204,12 @@ private val NoteFontSize = 11.sp
 // lines of text against the file tree's one, and the two drawers stand beside
 // each other at a height the operator reads as the same.
 private val RowPadding = 6.dp
+
+/** How many chats a project's box shows before it scrolls. */
+private const val BOX_CHATS = 5
+
+/** The two things a box composes: its first chats to measure, and its list. */
+private enum class BoxSlot { Measure, List }
 
 // The platform's minimum tap area, spent on width. A trailing control is this
 // wide and as tall as the row, which puts a finger's worth of target under a
@@ -268,7 +323,7 @@ private fun ProjectEntry(
 
 @Composable
 private fun ChatEntry(
-    row: SessionRow.ChatRow,
+    row: ChatRow,
     agent: RunningSession?,
     paused: Boolean,
     isCurrent: Boolean,
@@ -436,11 +491,21 @@ private fun Control(glyph: String, colour: Color, onClick: () -> Unit) {
  */
 @Composable
 private fun Dot(colour: Color, alpha: Float) {
+    Dot(colour) { alpha }
+}
+
+/**
+ * The marker, in [colour] at the alpha [alpha] answers when it is drawn. Read in
+ * the draw, so an alpha that changes every frame redraws the dot and recomposes
+ * nothing.
+ */
+@Composable
+private fun Dot(colour: Color, alpha: () -> Float) {
     Box(
         modifier = Modifier
             .size(DotSize)
             .drawBehind {
-                drawCircle(color = colour, alpha = alpha, radius = size.minDimension / 2f)
+                drawCircle(color = colour, alpha = alpha(), radius = size.minDimension / 2f)
             },
     )
 }
@@ -454,7 +519,7 @@ private fun Dot(colour: Color, alpha: Float) {
 @Composable
 private fun LiveDot() {
     val transition = rememberInfiniteTransition(label = "live")
-    val alpha by transition.animateFloat(
+    val alpha = transition.animateFloat(
         initialValue = DotFull,
         targetValue = DotDimmest,
         animationSpec = infiniteRepeatable(
@@ -464,7 +529,7 @@ private fun LiveDot() {
         label = "alpha",
     )
 
-    Dot(colour = LiveGreen, alpha = alpha)
+    Dot(colour = LiveGreen) { alpha.value }
 }
 
 // Bright enough to read against both themes' surfaces, which neither the
