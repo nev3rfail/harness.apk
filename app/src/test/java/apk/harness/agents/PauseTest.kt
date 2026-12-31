@@ -123,4 +123,33 @@ class PauseTest {
         assertEquals(setOf(10 to false, 21 to false), sent.toSet())
         assertEquals(emptyMap<String, Pause>(), pauses.state.value)
     }
+
+    @Test
+    fun `a tab offers the buttons its pause allows`() {
+        assertEquals(listOf(PauseAction.WhenIdle, PauseAction.Now), tabActions(null, stoppable = true))
+        assertEquals(emptyList<PauseAction>(), tabActions(null, stoppable = false))
+        assertEquals(listOf(PauseAction.Now, PauseAction.Resume), tabActions(Pause.WhenIdle, stoppable = true))
+        assertEquals(listOf(PauseAction.Resume), tabActions(Pause.Stopped(setOf(10)), stoppable = false))
+        // A tab with a pause offers by its pause alone.
+        assertEquals(listOf(PauseAction.Now, PauseAction.Resume), tabActions(Pause.WhenIdle, stoppable = false))
+        assertEquals(listOf(PauseAction.Resume), tabActions(Pause.Stopped(setOf(10)), stoppable = true))
+    }
+
+    @Test
+    fun `the harness offers a button when any tab does`() {
+        val working = tabActions(null, stoppable = true)
+        val shellOnly = tabActions(null, stoppable = false)
+        val pending = tabActions(Pause.WhenIdle, stoppable = true)
+        val paused = tabActions(Pause.Stopped(setOf(10)), stoppable = true)
+
+        assertEquals(emptyList<PauseAction>(), harnessActions(emptyList()))
+        assertEquals(emptyList<PauseAction>(), harnessActions(listOf(shellOnly)))
+        assertEquals(listOf(PauseAction.WhenIdle, PauseAction.Now), harnessActions(listOf(working, shellOnly)))
+        assertEquals(listOf(PauseAction.Now, PauseAction.Resume), harnessActions(listOf(pending)))
+        assertEquals(listOf(PauseAction.Resume), harnessActions(listOf(paused, paused)))
+        assertEquals(
+            listOf(PauseAction.WhenIdle, PauseAction.Now, PauseAction.Resume),
+            harnessActions(listOf(working, paused)),
+        )
+    }
 }
