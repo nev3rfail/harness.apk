@@ -35,9 +35,13 @@ android {
         targetSdk = 28
         // The head commit's committer time in minutes since 2020-01-01 UTC, so
         // every later head builds a higher code on any branch, after a pick or an
-        // amend too. -PversionCode overrides it. The name is the release tag's,
-        // passed in by the workflow that builds it.
-        versionCode = (findProperty("versionCode") as String?)?.toInt() ?: headCommitMinutes()
+        // amend too. -PversionCode overrides it, then the environment's
+        // HARNESS_VERSION_CODE, so a build can carry the code an installed copy
+        // needs to be updated. The name is the release tag's, passed in by the
+        // workflow that builds it.
+        versionCode = (findProperty("versionCode") as String?)?.toInt()
+            ?: providers.environmentVariable("HARNESS_VERSION_CODE").orNull?.toInt()
+            ?: headCommitMinutes()
         versionName = (findProperty("versionName") as String?) ?: "0.1.0"
 
         ndk {
