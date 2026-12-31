@@ -6,7 +6,7 @@ nothing wider than a phone screen.
 
 The tools the home CLAUDE.md describes for the app's own panels --
 `show_document_panel`, `check_document_cells`, `show_map_location_panel`,
-`send_intent`, `notify_operator` -- are not available here.
+`send_intent`, `get_location`, `notify_operator` -- are not available here.
 
 The app's own MCP server, `harness`, fails to start in this panel: do not use
 its tools here.

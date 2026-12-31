@@ -6,6 +6,9 @@ import apk.harness.intents.IntentOutcome
 import apk.harness.intents.IntentRequest
 import apk.harness.intents.answerOf
 import apk.harness.intents.intentRequestOf
+import apk.harness.location.LocationOutcome
+import apk.harness.location.locationAnswerOf
+import apk.harness.location.timeoutOf
 import apk.harness.ui.Rendered
 import apk.harness.ui.markdownBlocks
 import org.json.JSONArray
@@ -44,6 +47,8 @@ class Tools(
      * so everything it decides is decided off the device.
      */
     private val callOperator: (Long, String) -> String?,
+    /** One position within the timeout in seconds; a lambda for the reason [sendIntent] is. */
+    private val locate: suspend (Int) -> LocationOutcome,
 ) {
 
     fun editorDefinitions(): JSONArray = JSONArray()
@@ -191,6 +196,19 @@ class Tools(
             emptyList(),
         ))
         .put(tool(
+            "get_location",
+            "Read where the phone is now, from Android's location service: latitude, longitude, " +
+                "accuracy_m, altitude_m when known, provider, the fix's UTC time and age_seconds, " +
+                "as JSON. The first call shows the operator Android's location permission prompt. " +
+                "When no fresh fix comes within timeout_seconds, answers the last position Android " +
+                "knew, with fresh false and its age. An error says what to do: location off, " +
+                "permission refused, the app not on screen for the prompt.",
+            JSONObject().put("timeout_seconds", number(
+                "How long to wait for a fresh fix, 1 to 120; default 30."
+            )),
+            emptyList(),
+        ))
+        .put(tool(
             "notify_operator",
             "Ask the operator to come back to this conversation. Raises a notification on the " +
                 "phone, and tapping it opens this chat. Use it when you need a decision, a " +
@@ -278,6 +296,12 @@ class Tools(
             }
 
             "send_intent" -> sendIntentCall(arguments)
+
+            "get_location" -> {
+                val seconds = timeoutOf(arguments).getOrElse { return errorContent(it.message.orEmpty()) }
+                val (text, error) = locationAnswerOf(locate(seconds))
+                if (error) errorContent(text) else textContent(text)
+            }
 
             "notify_operator" -> notifyOperator(arguments, owner)
 
