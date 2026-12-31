@@ -17,6 +17,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.OpenableColumns
+import android.view.WindowManager
 import apk.harness.assist.holdsAssistant
 import androidx.core.content.FileProvider
 import androidx.core.content.IntentCompat
@@ -49,8 +50,7 @@ suspend fun send(context: Context, request: IntentRequest, replies: File): Inten
     // A file made empty for an app to write goes again, still empty, when
     // nothing took the intent or its result was not ok. After a timeout, or a
     // call cancelled mid-wait, the app may still be writing it, so it stays.
-    // A broadcast's grant ends with the call, so after its timeout nothing can write the file.
-    val writing = outcome is IntentOutcome.Started || (outcome is IntentOutcome.TimedOut && !outcome.broadcast) ||
+    val writing = outcome is IntentOutcome.Started || outcome is IntentOutcome.TimedOut ||
         (outcome is IntentOutcome.Replied && outcome.reply.code == RESULT_OK)
     if (!writing) created.filter { it.length() == 0L }.forEach { it.delete() }
     return outcome
@@ -103,9 +103,9 @@ private fun build(context: Context, request: IntentRequest): Built {
     // With a write grant a `file` extra may be one to be written, as a camera's
     // output: one that does not exist yet is made empty once the request has
     // been read whole. A missing data file or list entry is a mistyped path.
-    val outputs = request.extras.values.filterIsInstance<Extra.FileValue>().map { File(it.path).path }.toSet()
+    val outputs = request.extras.values.filterIsInstance<Extra.FileValue>().map { File(it.path).normalize().path }.toSet()
     // Each path once, as File spells it, so one file written two ways is one file.
-    val paths = request.files.map { File(it).path }.distinct()
+    val paths = request.files.map { File(it).normalize().path }.distinct()
     val toCreate = paths.map(::File).filter { file ->
         if (file.isFile && file.canRead()) return@filter false
         if (request.grantWrite && file.path in outputs && !file.exists() && file.parentFile?.canWrite() == true) return@filter true
@@ -116,7 +116,7 @@ private fun build(context: Context, request: IntentRequest): Built {
     }
     val intent = Intent()
     request.action?.let { intent.action = it }
-    val data = request.dataFile?.let { uris.getValue(File(it).path) } ?: request.data?.let(Uri::parse)
+    val data = request.dataFile?.let { uris.getValue(File(it).normalize().path) } ?: request.data?.let(Uri::parse)
     when {
         data != null && request.type != null -> intent.setDataAndType(data, request.type)
         data != null -> intent.data = data
@@ -136,13 +136,13 @@ private fun build(context: Context, request: IntentRequest): Built {
         is Extra.DoubleValue -> intent.putExtra(name, extra.value)
         is Extra.Flag -> intent.putExtra(name, extra.value)
         is Extra.UriValue -> intent.putExtra(name, Uri.parse(extra.value))
-        is Extra.FileValue -> intent.putExtra(name, uris.getValue(File(extra.path).path))
+        is Extra.FileValue -> intent.putExtra(name, uris.getValue(File(extra.path).normalize().path))
         is Extra.TextArray -> intent.putExtra(name, extra.values.toTypedArray())
         is Extra.TextList -> intent.putStringArrayListExtra(name, ArrayList(extra.values))
         is Extra.IntArrayValue -> intent.putExtra(name, extra.values.toIntArray())
         is Extra.LongArrayValue -> intent.putExtra(name, extra.values.toLongArray())
         is Extra.UriList -> intent.putParcelableArrayListExtra(name, ArrayList(extra.values.map(Uri::parse)))
-        is Extra.FileList -> intent.putParcelableArrayListExtra(name, ArrayList(extra.paths.map { uris.getValue(File(it).path) }))
+        is Extra.FileList -> intent.putParcelableArrayListExtra(name, ArrayList(extra.paths.map { uris.getValue(File(it).normalize().path) }))
     }
     // The grant flags cover the data and the clip, so every file goes in the
     // clip too: a URI only in an extra would reach the other app ungranted.
@@ -395,12 +395,23 @@ class ResultActivity : Activity() {
         super.onDestroy()
     }
 
+    /** Back while a reply is read, which reaches it only where the move to the back was refused, would end the grant mid-read. */
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        if (waiter?.replying != true) @Suppress("DEPRECATION") super.onBackPressed()
+    }
+
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         val waiter = waiter ?: return finish()
         waiter.replying = true
         // Out of the way while the reply is read: the task goes behind the app
         // that was under it, and this activity, not finished, keeps the grant.
-        moveTaskToBack(true)
+        // Refused, as for a pinned screen: the window stays, and touches pass through it
+        // (from Android 12 only through a fully transparent one).
+        if (!moveTaskToBack(true)) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE)
+            window.attributes = window.attributes.apply { alpha = 0f }
+        }
         // Read before the finish, which ends the grant that came with the result.
         thread {
             val reply = runCatching { replyOf(this, resultCode, data, waiter.directory) }
