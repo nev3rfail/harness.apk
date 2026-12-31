@@ -80,7 +80,9 @@ class PanelSession(context: Context) :
         val since = summonedAt
         if (since == 0L) return@OnDrawListener
         summonedAt = 0L
-        main.post { Log.i(TAG, "first frame drawn ${SystemClock.uptimeMillis() - since} ms after the summon's show") }
+        // The draw begins on the main thread; the frame is drawn once the render thread has it.
+        val began = SystemClock.uptimeMillis() - since
+        main.post { Log.i(TAG, "first frame drawn ${SystemClock.uptimeMillis() - since} ms after the summon's show, its draw begun at $began ms") }
     }
 
     /** The panel whose mic request MicActivity is answering. */
@@ -158,6 +160,7 @@ class PanelSession(context: Context) :
 
     override fun onShow(args: Bundle?, showFlags: Int) {
         super.onShow(args, showFlags)
+        stopWarmingPanel()
         Log.i(TAG, "show flags=$showFlags own=${args?.getBoolean(Assistant.PANEL_REQUEST)}")
         val show = classifyShow(
             locked = keyguard.isKeyguardLocked,
