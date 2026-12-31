@@ -140,7 +140,16 @@ one connected:
 
 ```sh
 adb-mdns -s 127.0.0.1:5555 install -r app/build/outputs/apk/debug/app-debug.apk
+adb-mdns -s 127.0.0.1:5555 shell cmd package compile -m verify -f <package>
 ```
+
+The second line verifies the app ahead of time. A debuggable build, which
+every channel of this app is, gets no install-time dexopt on Android 15,
+whoever installs it: it runs from its APK, every class verified on the main
+thread at its first use, until the system's idle-time dexopt reaches it.
+Until then a cold start of the app or of Ask Agent's panel takes seconds.
+`dumpsys package dexopt | grep -A2 '\[<package>\]'` shows the state:
+`run-from-apk` before, `verify` after.
 
 Several transports can be connected at once, so always pass `-s`. This also
 unlocks `logcat`, `dumpsys` and `am start`, which the app's own uid may not run.

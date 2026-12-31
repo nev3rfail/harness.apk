@@ -71,6 +71,10 @@ class PanelSession(context: Context) :
     /** What a summon delivered before its show made the panel, applied to it at that show. */
     private val early = ArrayList<Parked>()
 
+    /** When a summon's show came, while its first draw is still to be logged; 0 otherwise. */
+    private var summonedAt = 0L
+    private var drawLogged = false
+
     /** The panel whose mic request MicActivity is answering. */
     private var micAsker: PanelState? = null
     /** The handed-over panel a grant came back for before its re-show claimed it. */
@@ -125,7 +129,16 @@ class PanelSession(context: Context) :
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnLifecycleDestroyed(this@PanelSession))
             setContent { HarnessTheme { state?.let { AskPanel(it, this@PanelSession) } } }
             addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
-                override fun onViewAttachedToWindow(view: View) {}
+                // The window's own observer, which exists from the attach.
+                override fun onViewAttachedToWindow(view: View) {
+                    if (drawLogged) return
+                    drawLogged = true
+                    view.viewTreeObserver.addOnDrawListener {
+                        if (summonedAt == 0L) return@addOnDrawListener
+                        Log.i(TAG, "first draw ${SystemClock.uptimeMillis() - summonedAt} ms after the summon's show")
+                        summonedAt = 0L
+                    }
+                }
 
                 // A window removed while the session is shown ends with no onHide;
                 // that is a dismiss, made here since the hide may never reach onHide.
@@ -193,6 +206,7 @@ class PanelSession(context: Context) :
         early.clear()
         // The panel a summon of the operator's shows; null for any other show.
         val summoned = current?.takeIf { show == Show.Fresh || show == Show.Listen }
+        if (summoned != null) summonedAt = SystemClock.uptimeMillis()
         if (summoned != null) {
             // A summon is a request for the screen's text, which the platform
             // delivers with it: the chip starts on, and the request ends as a
