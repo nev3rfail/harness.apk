@@ -30,12 +30,16 @@ class SessionRowsTest {
      */
     private fun chatId(id: String) = "c:" + File("/transcripts/$id.jsonl").path
 
+    /** The rows with each project's box of chats laid out as the chats it holds. */
+    private fun flatRows(projects: List<Project>, expanded: Set<String>) =
+        sessionRows(projects, expanded).flatMap { if (it is SessionRow.ChatsRow) it.chats else listOf(it) }
+
     /** [n] chat names, so a long project fits in one expression. */
     private fun names(n: Int) = Array(n) { "chat-%02d".format(it) }
 
     @Test
     fun `a collapsed project is one row with no children`() {
-        val rows = sessionRows(listOf(project("/one", "a", "b")), emptySet())
+        val rows = flatRows(listOf(project("/one", "a", "b")), emptySet())
 
         assertEquals(1, rows.size)
         val row = rows[0] as SessionRow.ProjectRow
@@ -48,7 +52,7 @@ class SessionRowsTest {
 
     @Test
     fun `an expanded project carries its chats`() {
-        val rows = sessionRows(listOf(project("/one", "a", "b", "c")), setOf("/one"))
+        val rows = flatRows(listOf(project("/one", "a", "b", "c")), setOf("/one"))
 
         assertEquals(4, rows.size)
         assertEquals(
@@ -72,7 +76,7 @@ class SessionRowsTest {
 
     @Test
     fun `a chat's ancestor continues only while a project follows`() {
-        val rows = sessionRows(
+        val rows = flatRows(
             listOf(project("/one", "a"), project("/two", "b")),
             setOf("/one", "/two"),
         )
@@ -86,7 +90,7 @@ class SessionRowsTest {
 
     @Test
     fun `a collapsed project contributes no chats to the row below it`() {
-        val rows = sessionRows(
+        val rows = flatRows(
             listOf(project("/one", "a"), project("/two", "b")),
             setOf("/one"),
         )
@@ -98,7 +102,7 @@ class SessionRowsTest {
 
     @Test
     fun `an expanded project with no chats has no children`() {
-        val rows = sessionRows(listOf(project("/empty")), setOf("/empty"))
+        val rows = flatRows(listOf(project("/empty")), setOf("/empty"))
 
         assertEquals(1, rows.size)
         assertFalse(rows[0].hasChildren)
@@ -106,7 +110,7 @@ class SessionRowsTest {
 
     @Test
     fun `the project naming no directory is keyed by the empty string`() {
-        val rows = sessionRows(listOf(project(null, "a")), setOf(""))
+        val rows = flatRows(listOf(project(null, "a")), setOf(""))
 
         assertEquals(listOf("p:", chatId("a")), rows.map { it.id })
         assertTrue(rows[0].hasChildren)
@@ -114,12 +118,12 @@ class SessionRowsTest {
 
     @Test
     fun `no projects yield no rows`() {
-        assertTrue(sessionRows(emptyList(), setOf("/one")).isEmpty())
+        assertTrue(flatRows(emptyList(), setOf("/one")).isEmpty())
     }
 
     @Test
     fun `an open project draws every chat it holds, however many`() {
-        val rows = sessionRows(listOf(project("/one", *names(60))), setOf("/one"))
+        val rows = flatRows(listOf(project("/one", *names(60))), setOf("/one"))
 
         assertEquals(61, rows.size)
         val chats = rows.drop(1).map { it as SessionRow.ChatRow }
@@ -127,5 +131,15 @@ class SessionRowsTest {
         assertTrue(chats.dropLast(1).none { it.isLastSibling })
         assertTrue(chats.last().isLastSibling)
         assertEquals(rows.size, rows.mapTo(mutableSetOf()) { it.id }.size)
+    }
+
+    @Test
+    fun `an open project's chats are one box after it, a closed one has none`() {
+        val rows = sessionRows(listOf(project("/one", *names(60)), project("/two", "b"), project("/three", "c")), setOf("/one", "/three"))
+
+        assertEquals(listOf("p:/one", "b:/one", "p:/two", "p:/three", "b:/three"), rows.map { it.id })
+        assertEquals(60, (rows[1] as SessionRow.ChatsRow).chats.size)
+        assertEquals(listOf(true), rows[1].ancestorsContinue)
+        assertEquals(listOf(false), rows[4].ancestorsContinue)
     }
 }

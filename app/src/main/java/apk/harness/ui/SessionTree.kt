@@ -31,11 +31,15 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -111,22 +115,54 @@ fun SessionTree(
                             onNew = { onNewChat(row.project) },
                         )
 
-                        is SessionRow.ChatRow -> ChatEntry(
-                            row = row,
-                            agent = running[row.chat.sessionId],
-                            paused = running[row.chat.sessionId]?.tag in paused,
-                            isCurrent = row.chat.sessionId == current,
-                            hasTab = row.chat.sessionId in openTabs,
-                            canClose = canClose(row.chat.sessionId),
-                            onClick = { onOpenChat(row.project, row.chat) },
-                            onContinue = { onContinueHere(row.project, row.chat) },
-                            onClose = { onCloseChat(row.chat) },
-                        )
+                        is SessionRow.ChatsRow -> ChatBox(row) { chat ->
+                            ChatEntry(
+                                row = chat,
+                                agent = running[chat.chat.sessionId],
+                                paused = running[chat.chat.sessionId]?.tag in paused,
+                                isCurrent = chat.chat.sessionId == current,
+                                hasTab = chat.chat.sessionId in openTabs,
+                                canClose = canClose(chat.chat.sessionId),
+                                onClick = { onOpenChat(chat.project, chat.chat) },
+                                onContinue = { onContinueHere(chat.project, chat.chat) },
+                                onClose = { onCloseChat(chat.chat) },
+                            )
+                        }
+
+                        // Drawn inside a project's box, never as a row of its own.
+                        is SessionRow.ChatRow -> Unit
                     }
                 }
             }
             HorizontalDivider()
             TextButton(onClick = onAskAgent) { Text("Ask Agent") }
+        }
+    }
+}
+
+/**
+ * A project's chats in a box of their own.
+ *
+ * Up to [BOX_CHATS] chats are drawn at their natural height. More scroll inside
+ * a box [BOX_CHATS] rows tall -- rows of the tallest height seen in it, two
+ * lines until one is measured -- and only the rows in view are composed. A drag
+ * on the box scrolls it until its edge and then the drawer, as nested
+ * scrolling hands the rest of a scroll to the list around it.
+ */
+@Composable
+private fun ChatBox(row: SessionRow.ChatsRow, entry: @Composable (SessionRow.ChatRow) -> Unit) {
+    if (row.chats.size <= BOX_CHATS) {
+        Column { row.chats.forEach { entry(it) } }
+        return
+    }
+    val density = LocalDensity.current
+    var tallest by remember { mutableIntStateOf(0) }
+    val rowHeight = if (tallest > 0) with(density) { tallest.toDp() } else TwoLineRow
+    LazyColumn(modifier = Modifier.fillMaxWidth().height(rowHeight * BOX_CHATS)) {
+        items(row.chats, key = { it.id }) { chat ->
+            Box(modifier = Modifier.onSizeChanged { if (it.height > tallest) tallest = it.height }) {
+                entry(chat)
+            }
         }
     }
 }
@@ -155,6 +191,12 @@ private val NoteFontSize = 11.sp
 // lines of text against the file tree's one, and the two drawers stand beside
 // each other at a height the operator reads as the same.
 private val RowPadding = 6.dp
+
+/** How many chats a project's box shows before it scrolls. */
+private const val BOX_CHATS = 5
+
+/** A chat row of two lines, which a box is sized by until it measures one. */
+private val TwoLineRow = 56.dp
 
 // The platform's minimum tap area, spent on width. A trailing control is this
 // wide and as tall as the row, which puts a finger's worth of target under a

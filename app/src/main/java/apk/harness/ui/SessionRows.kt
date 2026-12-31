@@ -42,12 +42,28 @@ sealed interface SessionRow {
         override val depth: Int get() = 1
         override val hasChildren: Boolean get() = false
     }
+
+    /**
+     * The chats of an open project, as one row of the outer list: they are drawn
+     * in a box of their own that scrolls by itself, so the drawer scrolls
+     * projects and each box scrolls its chats.
+     */
+    data class ChatsRow(
+        val project: Project,
+        val chats: List<ChatRow>,
+    ) : SessionRow {
+        override val id: String get() = "b:" + project.key
+        override val depth: Int get() = 1
+        override val ancestorsContinue: List<Boolean> get() = chats.first().ancestorsContinue
+        override val isLastSibling: Boolean get() = true
+        override val hasChildren: Boolean get() = false
+    }
 }
 
 /**
  * The rows on screen for a list of projects and the set of them the operator
- * has opened, flattened so the list can be drawn lazily. An open project draws
- * every chat it holds; the list scrolls.
+ * has opened, flattened so the list can be drawn lazily. An open project holding
+ * chats is followed by one [SessionRow.ChatsRow] carrying every chat it holds.
  *
  * A project's chats continue past a chat row exactly when a project follows the
  * one they belong to, so a chat's ancestor is settled by the project's place in
@@ -68,16 +84,15 @@ fun sessionRows(
                     hasChildren = open && project.chats.isNotEmpty(),
                 ),
             )
-            if (!open) return@forEachIndexed
-            project.chats.forEachIndexed { chatIndex, chat ->
-                add(
-                    SessionRow.ChatRow(
-                        project = project,
-                        chat = chat,
-                        ancestorsContinue = listOf(!isLast),
-                        isLastSibling = chatIndex == project.chats.lastIndex,
-                    ),
+            if (!open || project.chats.isEmpty()) return@forEachIndexed
+            val chats = project.chats.mapIndexed { chatIndex, chat ->
+                SessionRow.ChatRow(
+                    project = project,
+                    chat = chat,
+                    ancestorsContinue = listOf(!isLast),
+                    isLastSibling = chatIndex == project.chats.lastIndex,
                 )
             }
+            add(SessionRow.ChatsRow(project, chats))
         }
     }
