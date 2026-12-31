@@ -44,5 +44,5 @@ apk = zipfile.ZipFile(sys.argv[2]); own = set()
 for n in apk.namelist():
     if n.startswith('classes') and n.endswith('.dex'): own.update(dex_classes(apk.read(n)))
 loaded = [c for c in dict.fromkeys(hprof_classes(sys.argv[1])) if c in own]
-open(sys.argv[3], 'w').write('\n'.join(loaded) + '\n')
+open(sys.argv[3], 'w', newline='\n').write('\n'.join(loaded) + '\n')
 print(len(own), 'classes in the APK;', len(loaded), 'of them loaded')
