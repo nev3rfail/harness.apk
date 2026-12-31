@@ -7,18 +7,29 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.graphics.Color
+import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
+import android.system.Os
+import android.system.OsConstants
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
 import android.util.Log
 import androidx.core.content.ContextCompat
 import apk.harness.agents.Hold
+import apk.harness.agents.Pause
+import apk.harness.agents.Pauses
 import apk.harness.agents.ProcTable
 import apk.harness.agents.Sample
 import apk.harness.agents.TabIdentity
+import apk.harness.agents.RunningSession
+import apk.harness.agents.agentGroups
 import apk.harness.agents.holdDecision
 import apk.harness.agents.workingTabs
 import kotlinx.coroutines.CoroutineScope
@@ -46,6 +57,11 @@ import kotlinx.coroutines.launch
  * The service decides its own end, from the roster, so a start that arrives
  * while it is about to stop cancels the stop rather than landing on a service
  * that is going.
+ *
+ * A tab's notification carries its pauses: one once the tab is idle, one at
+ * once, and a resume. A paused tab, and an agent waiting on the
+ * operator, keep the service in the foreground without the wake lock: either
+ * left to a cached app is the first thing killed under memory pressure.
  */
 class AgentService : Service() {
 
@@ -95,8 +111,9 @@ class AgentService : Service() {
         // Every start, not only the first: a start the platform delivers must be
         // answered with a foreground notification, whether or not the service
         // was already running.
-        startForeground(NOTIFICATION_ID, summary(Work.working.value))
+        startForeground(NOTIFICATION_ID, summary(Work.working.value, Work.pauses.stopped().size))
         latestStart = startId
+        intent?.data?.schemeSpecificPart?.let { tag -> act(intent.action, tag) }
         restingSince = null
         recount()
         // A service the system restarts has no agents to keep: they were
@@ -115,6 +132,20 @@ class AgentService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    /** A notification action on the tab [tag]. */
+    private fun act(action: String?, tag: String) {
+        val tab = Roster.tabs().firstOrNull { it.tag == tag } ?: return
+        when (action) {
+            ACTION_PAUSE_IDLE -> Work.pauses.whenIdle(tab)
+            ACTION_PAUSE_NOW -> Work.pauses.now(tab, Roster.roster.value)
+            ACTION_RESUME -> Work.pauses.resume(tag)
+            else -> return
+        }
+        Log.i(TAG, "$action on tab ${tab.key}")
+        // The dots and the count follow the stop; a stop writes no record.
+        Roster.refresh()
+    }
+
     /**
      * Counts what is working and acts on it. On the main thread.
      *
@@ -124,7 +155,8 @@ class AgentService : Service() {
      */
     private fun recount() {
         val working = Work.count()
-        val (hold, since) = holdDecision(working.isNotEmpty(), restingSince, SystemClock.elapsedRealtime())
+        Work.pauses.settle(Roster.tabs(), working.mapTo(HashSet()) { it.tag }, Roster.roster.value)
+        val (hold, since) = holdDecision(working.isNotEmpty(), Work.kept(), restingSince, SystemClock.elapsedRealtime())
         restingSince = since
         when (hold) {
             Hold.Awake -> {
@@ -132,6 +164,11 @@ class AgentService : Service() {
                 // this misses while the process lives, and a turn longer than it
                 // is kept.
                 wakeLock?.acquire(WAKE_TIMEOUT_MS)
+                notifyWorking(working)
+            }
+            Hold.Kept -> {
+                wakeLock?.let { if (it.isHeld) it.release() }
+                main.removeCallbacks(graceEnds)
                 notifyWorking(working)
             }
             is Hold.Wait -> {
@@ -150,12 +187,16 @@ class AgentService : Service() {
 
     private val graceEnds = Runnable { recount() }
 
-    /** The summary and one notification per working tab. */
+    /** The summary and one notification per working or paused tab. */
     private fun notifyWorking(working: List<TabIdentity>) {
         val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        manager.notify(NOTIFICATION_ID, summary(working))
-        val ids = working.mapTo(HashSet()) { tabId(it) }
-        for (tab in working) manager.notify(tabId(tab), tabNotification(tab))
+        val stopped = Work.pauses.stopped()
+        val paused = Roster.tabs().filter { it.tag in stopped }
+        manager.notify(NOTIFICATION_ID, summary(working, paused.size))
+        val shownTabs = working + paused.filter { tab -> working.none { it.tag == tab.tag } }
+        val ids = shownTabs.mapTo(HashSet()) { tabId(it) }
+        val roster = Roster.roster.value
+        for (tab in shownTabs) manager.notify(tabId(tab), tabNotification(tab, roster))
         cancelTabs(shown - ids)
         shown = ids
     }
@@ -165,7 +206,7 @@ class AgentService : Service() {
         for (id in ids) manager.cancel(id)
     }
 
-    private fun summary(working: List<TabIdentity>): Notification {
+    private fun summary(working: List<TabIdentity>, paused: Int): Notification {
         channels(this)
         val open = PendingIntent.getActivity(
             this,
@@ -173,9 +214,13 @@ class AgentService : Service() {
             Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        val text = when (working.size) {
-            0 -> getString(R.string.service_running)
-            1 -> working.single().label.ifEmpty { getString(R.string.service_running) }
+        val text = when {
+            paused > 0 -> listOfNotNull(
+                working.size.takeIf { it > 0 }?.let { "$it working" },
+                "$paused paused",
+            ).joinToString(", ")
+            working.isEmpty() -> getString(R.string.service_running)
+            working.size == 1 -> working.single().label.ifEmpty { getString(R.string.service_running) }
             else -> "${working.size} tabs working"
         }
         return builder(this, CHANNEL_ID)
@@ -189,8 +234,12 @@ class AgentService : Service() {
             .build()
     }
 
-    /** One working tab: its label, and a tap that brings it forward. */
-    private fun tabNotification(tab: TabIdentity): Notification {
+    /**
+     * One working or paused tab: its label, what it is doing, a tap that brings
+     * it forward, and the pause or resume that applies. A tab with no agent of
+     * its own in its session takes no pause.
+     */
+    private fun tabNotification(tab: TabIdentity, roster: List<RunningSession>): Notification {
         val id = tabId(tab)
         val tap = PendingIntent.getActivity(
             this,
@@ -198,16 +247,57 @@ class AgentService : Service() {
             Intent(this, MainActivity::class.java).putExtra(EXTRA_SESSION, tab.sessionId),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        return builder(this, CHANNEL_ID)
+        val pause = Work.pauses.state.value[tab.tag]
+        val text = when (pause) {
+            is Pause.Stopped -> "paused"
+            Pause.WhenIdle -> "pausing when idle"
+            null -> "working"
+        }
+        val builder = builder(this, CHANNEL_ID)
             .setContentTitle(tab.label.lineSequence().firstOrNull().orEmpty().ifEmpty { "working" })
-            .setContentText("working")
+            .setContentText(text)
             .setSmallIcon(android.R.drawable.stat_notify_sync)
             .setContentIntent(tap)
             .setGroup(WORKING_GROUP)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
-            .build()
+        val now = action(tab, ACTION_PAUSE_NOW, red("Pause now"))
+        val resume = action(tab, ACTION_RESUME, "Resume")
+        when (pause) {
+            is Pause.Stopped -> builder.addAction(resume)
+            Pause.WhenIdle -> builder.addAction(now).addAction(resume)
+            null -> if (agentGroups(tab, roster, Work.proc).isNotEmpty()) {
+                builder.addAction(action(tab, ACTION_PAUSE_IDLE, "Pause when idle")).addAction(now)
+            }
+        }
+        return builder.build()
     }
+
+    /** A button sending [action] about [tab] to this service. */
+    private fun action(tab: TabIdentity, action: String, title: CharSequence): Notification.Action {
+        // The tag is the data, so each tab's and each action's intent is its own
+        // PendingIntent.
+        val intent = Intent(this, AgentService::class.java)
+            .setAction(action)
+            .setData(Uri.fromParts(TAB_SCHEME, tab.tag, null))
+        val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        val pending = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            PendingIntent.getForegroundService(this, 0, intent, flags)
+        } else {
+            PendingIntent.getService(this, 0, intent, flags)
+        }
+        return Notification.Action.Builder(null, title, pending).build()
+    }
+
+    /**
+     * [text] in red. The platform drops a colour span that covers a whole
+     * action title, so the span stops short of a trailing word joiner, which
+     * draws nothing.
+     */
+    private fun red(text: String): CharSequence =
+        SpannableString(text + "\u2060").apply {
+            setSpan(ForegroundColorSpan(Color.RED), 0, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
 
     companion object {
         /**
@@ -378,6 +468,10 @@ class AgentService : Service() {
         private const val ASK_CHANNEL_ID = "operator"
         private const val WORKING_GROUP = "working"
         private const val WAKE_TAG = "harness:agent"
+        private const val TAB_SCHEME = "tab"
+        private const val ACTION_PAUSE_IDLE = "apk.harness.PAUSE_IDLE"
+        private const val ACTION_PAUSE_NOW = "apk.harness.PAUSE_NOW"
+        private const val ACTION_RESUME = "apk.harness.RESUME"
 
         /** How often the roster is read again while the service runs. */
         private const val REREAD_MS = 30_000L
@@ -395,14 +489,27 @@ object Work {
     private val _working = MutableStateFlow<List<TabIdentity>>(emptyList())
     val working: StateFlow<List<TabIdentity>> = _working.asStateFlow()
 
-    private val proc = ProcTable()
+    val proc = ProcTable()
     private var samples: Map<String, Sample> = emptyMap()
 
-    /** Counts the working tabs from the roster as last read, and publishes them. */
+    /** The tabs paused from the notification. */
+    val pauses = Pauses(proc) { group, stop ->
+        try {
+            Os.kill(-group, if (stop) OsConstants.SIGSTOP else OsConstants.SIGCONT)
+        } catch (failed: android.system.ErrnoException) {
+            Log.w("Work", "group $group was not ${if (stop) "stopped" else "continued"}: ${failed.message}")
+        }
+    }
+
+    /**
+     * Counts the working tabs from the roster as last read, and publishes them.
+     * A paused tab is not working, whatever its processes' states read.
+     */
     @Synchronized
     fun count(): List<TabIdentity> {
+        val stopped = pauses.stopped()
         val result = workingTabs(
-            Roster.tabs(),
+            Roster.tabs().filter { it.tag !in stopped },
             Roster.roster.value,
             proc,
             samples,
@@ -411,6 +518,16 @@ object Work {
         samples = result.samples
         _working.value = result.working
         return result.working
+    }
+
+    /**
+     * True when something must outlive a cached app: a tab paused or about to
+     * be, or an agent of a tab waiting on the operator.
+     */
+    fun kept(): Boolean {
+        val tabs = Roster.tabs().mapTo(HashSet()) { it.tag }
+        return pauses.state.value.keys.any { it in tabs } ||
+            Roster.roster.value.any { it.tag in tabs && it.status == "waiting" }
     }
 
     /** True when a tab has an agent alive, working or not. */

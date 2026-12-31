@@ -52,7 +52,8 @@ import apk.harness.chats.foldHome
  * The tree draws what it is handed. Reading belongs to the caller, which hands
  * over the roster as it last read it.
  *
- * [running] is keyed by session id, [current] is the session on screen, and
+ * [running] is keyed by session id, [paused] is the tags of the tabs whose
+ * agents are paused, [current] is the session on screen, and
  * [openTabs] is the sessions that have a tab: between them they decide the
  * marker, the background and the trailing control of every chat row. [canClose]
  * says, per session, whether the closing control can act on its tab.
@@ -68,6 +69,7 @@ fun SessionTree(
     projects: List<Project>,
     homes: List<String>,
     running: Map<String, RunningSession>,
+    paused: Set<String>,
     current: String?,
     openTabs: Set<String>,
     canClose: (String) -> Boolean,
@@ -112,6 +114,7 @@ fun SessionTree(
                         is SessionRow.ChatRow -> ChatEntry(
                             row = row,
                             agent = running[row.chat.sessionId],
+                            paused = running[row.chat.sessionId]?.tag in paused,
                             isCurrent = row.chat.sessionId == current,
                             hasTab = row.chat.sessionId in openTabs,
                             canClose = canClose(row.chat.sessionId),
@@ -267,6 +270,7 @@ private fun ProjectEntry(
 private fun ChatEntry(
     row: SessionRow.ChatRow,
     agent: RunningSession?,
+    paused: Boolean,
     isCurrent: Boolean,
     hasTab: Boolean,
     canClose: Boolean,
@@ -369,6 +373,10 @@ private fun ChatEntry(
         // at the same offset on every row.
         if (agent == null) {
             Spacer(modifier = Modifier.width(DotSize))
+        } else if (paused) {
+            // Stopped from the notification until resumed: steady, in a
+            // colour no reported state uses.
+            Dot(colour = PausedGrey, alpha = DotFull)
         } else when (agent.status) {
             // Alive with nothing in hand, which is a thing at rest.
             "idle" -> Dot(colour = LiveGreen, alpha = DotFull)
@@ -462,6 +470,9 @@ private fun LiveDot() {
 // Bright enough to read against both themes' surfaces, which neither the
 // scheme's primary nor its tertiary is on this palette.
 private val LiveGreen = Color(0xFF3DDC84)
+
+// An agent the operator paused.
+private val PausedGrey = Color(0xFF9E9E9E)
 
 // An agent stopped at a question only a person can answer.
 private val LiveAmber = Color(0xFFFFB300)

@@ -29,6 +29,13 @@ sealed interface Hold {
     /** Something works: stay, and hold the wake lock. */
     data object Awake : Hold
 
+    /**
+     * Nothing works, and something must outlive a cached app: a paused agent,
+     * or one waiting on the operator. Stay in the foreground without the wake
+     * lock, and do not stop.
+     */
+    data object Kept : Hold
+
     /** Nothing works yet not for long enough: count again after [ms]. */
     data class Wait(val ms: Long) : Hold
 
@@ -37,16 +44,18 @@ sealed interface Hold {
 }
 
 /**
- * The service's next step, from whether anything [working] and since when
- * nothing has ([restingSince], null while something works), at [now]. Answers
- * the step and the resting time to keep.
+ * The service's next step, from whether anything [working], whether anything
+ * must be [kept] alive, and since when nothing has worked or been kept
+ * ([restingSince], null while something does), at [now]. Answers the step and
+ * the resting time to keep.
  *
  * A turn busy for a moment, a record read mid-rewrite, and the gap between one
  * turn and the next are shorter than the grace, so none of them stops and
  * restarts the service.
  */
-fun holdDecision(working: Boolean, restingSince: Long?, now: Long): Pair<Hold, Long?> {
+fun holdDecision(working: Boolean, kept: Boolean, restingSince: Long?, now: Long): Pair<Hold, Long?> {
     if (working) return Hold.Awake to null
+    if (kept) return Hold.Kept to null
     val since = restingSince ?: now
     val rested = now - since
     return (if (rested >= GRACE_MS) Hold.Stop else Hold.Wait(GRACE_MS - rested)) to since
@@ -66,7 +75,8 @@ data class WorkCount(val working: List<TabIdentity>, val samples: Map<String, Sa
  * the job samples of the previous count, and the time [now] on the clock `stat`
  * start times are measured against (the time since boot).
  *
- * A tab works when a live record carrying its tag says `busy` -- any record, not
+ * A tab works when a live record carrying its tag says `busy` or `shell` --
+ * any record, not
  * only its own agent's: an agent it left running in the background is work too
  * -- or says nothing yet within [UNSTATED_MS] of its process starting, and its
  * process is not stopped. `idle` and `waiting` are at rest.
@@ -108,7 +118,9 @@ private fun busy(record: RunningSession, proc: ProcTable, now: Long): Boolean {
     val stat = proc.stat(record.pid) ?: return false
     if (stat.state in RESTING) return false
     return when (record.status) {
-        "busy" -> true
+        // `shell` is a shell command running: one the operator ran with `!`,
+        // or one moved to the background.
+        "busy", "shell" -> true
         null -> now - stat.procStart * 1000 / TICKS_PER_SECOND < UNSTATED_MS
         else -> false
     }

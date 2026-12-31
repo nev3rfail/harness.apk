@@ -60,6 +60,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.withStateAtLeast
 import apk.harness.agents.BACKENDS
 import apk.harness.agents.OpenTab
+import apk.harness.agents.Pause
 import apk.harness.agents.mergedProjects
 import apk.harness.agents.withOpenTabs
 import apk.harness.assist.AskSettingsActivity
@@ -1201,6 +1202,7 @@ private fun HarnessScreen(
                 LaunchedEffect(Unit) { Roster.refresh() }
                 val roster by Roster.roster.collectAsState()
                 val running = remember(roster) { roster.associateBy { it.sessionId } }
+                val pauses by Work.pauses.state.collectAsState()
 
                 // An outstanding read is drawn as a wait rather than as a
                 // tree of nothing. The panel around it is the tree's own --
@@ -1234,6 +1236,7 @@ private fun HarnessScreen(
                     // recorded.
                     homes = remember(agentHome) { bothSpellings(context, agentHome) },
                     running = running,
+                    paused = pauses.filterValues { it is Pause.Stopped }.keys,
                     current = active?.sessionId,
                     openTabs = open.mapTo(mutableSetOf()) { it.sessionId } +
                         dormant.map { it.sessionId },
