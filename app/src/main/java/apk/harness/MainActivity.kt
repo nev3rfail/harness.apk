@@ -60,7 +60,6 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.withStateAtLeast
 import apk.harness.agents.BACKENDS
-import apk.harness.agents.OpenTab
 import apk.harness.agents.Pause
 import apk.harness.agents.mergedProjects
 import apk.harness.agents.withOpenTabs
@@ -69,6 +68,8 @@ import apk.harness.bootstrap.Bootstrap
 import apk.harness.bootstrap.BootstrapProgress
 import apk.harness.bootstrap.bothSpellings
 import apk.harness.chats.Chat
+import apk.harness.chats.ChatList
+import apk.harness.chats.agentState
 import apk.harness.chats.Project
 import apk.harness.ide.APP_NAME
 import apk.harness.ide.IdeServer
@@ -275,6 +276,21 @@ class MainActivity : ComponentActivity() {
             // The permission prompt and the fix need a Context; what the
             // answer says is decided in `apk.harness.location`.
             locate = { seconds -> locate(applicationContext, seconds) },
+            // What the chats drawer draws, read the way it reads it. Before the
+            // tabs exist there are none, and the history alone is listed.
+            chatList = {
+                val holder = tabs
+                val open = openTabsOf(holder?.tabs?.value.orEmpty(), holder?.dormant?.value.orEmpty())
+                val stopped = Work.pauses.stopped()
+                ChatList(
+                    projects = withOpenTabs(mergedProjects(BACKENDS, home), open),
+                    states = Roster.readNow().mapNotNull { agent ->
+                        agentState(agent, agent.tag in stopped)?.let { agent.sessionId to it }
+                    }.toMap(),
+                    open = open.mapTo(HashSet()) { it.sessionId },
+                    current = holder?.active?.sessionId,
+                )
+            },
         )
 
         // The panels the agent chooses for itself travel the other way in, as a
@@ -1187,16 +1203,7 @@ private fun HarnessScreen(
                 // A dormant tab is a row as a running one is: it is how the tab
                 // is opened, and how it is closed.
                 val listed = remember(projects, open, dormant) {
-                    projects?.let { read ->
-                        withOpenTabs(
-                            read,
-                            open.map {
-                                OpenTab(it.sessionId, it.directory, it.label, it.backend.id)
-                            } + dormant.map {
-                                OpenTab(it.sessionId, File(it.directory), it.label, it.backend)
-                            },
-                        )
-                    }
+                    projects?.let { read -> withOpenTabs(read, openTabsOf(open, dormant)) }
                 }
 
                 // The conversation on screen is what the drawer is opened to

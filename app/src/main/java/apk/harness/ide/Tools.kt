@@ -1,6 +1,8 @@
 package apk.harness.ide
 
 import apk.harness.cells.CellProblem
+import apk.harness.chats.ChatList
+import apk.harness.chats.listChats
 import apk.harness.cells.promoteCells
 import apk.harness.intents.IntentOutcome
 import apk.harness.intents.IntentRequest
@@ -49,6 +51,8 @@ class Tools(
     private val callOperator: (Long, String) -> String?,
     /** One position within the timeout in seconds; a lambda for the reason [sendIntent] is. */
     private val locate: suspend (Int) -> LocationOutcome,
+    /** What the chats drawer draws, read now; a lambda for the reason [sendIntent] is. */
+    private val chatList: () -> ChatList,
 ) {
 
     fun editorDefinitions(): JSONArray = JSONArray()
@@ -222,6 +226,24 @@ class Tools(
             )),
             listOf("message"),
         ))
+        .put(tool(
+            "list_projects_and_chats",
+            "List the projects on the phone -- the folders agents have run in, with their " +
+                "paths -- and the chats in each, as the app's chats drawer shows them: title, " +
+                "last prompt, last activity, whether the chat has a tab (open), is on screen " +
+                "(current), and its agent's state (working, waiting, idle, paused; absent " +
+                "with no agent running), with the session id. Projects and chats most recent " +
+                "first. Without project, offset and limit page over projects, each with " +
+                "chat_count and its 5 newest chats; with project, they page over that " +
+                "project's chats. next_offset is in the answer while more remain.",
+            JSONObject()
+                .put("project", string(
+                    "A project's path from an earlier answer, or \"\" for the chats naming no folder."
+                ))
+                .put("offset", number("How many to skip; default 0."))
+                .put("limit", number("How many to answer, 1 to 50; default 10 projects or 20 chats.")),
+            emptyList(),
+        ))
 
     /**
      * Runs the tool [name] names, for the chat that asked for it.
@@ -304,6 +326,11 @@ class Tools(
             }
 
             "notify_operator" -> notifyOperator(arguments, owner)
+
+            "list_projects_and_chats" -> listChats(chatList(), arguments).fold(
+                { textContent(it.toString()) },
+                { errorContent(it.message.orEmpty()) },
+            )
 
             // The agent tells the editor which permission mode it is in, so an
             // editor can say so on screen. Answered because it is part of the

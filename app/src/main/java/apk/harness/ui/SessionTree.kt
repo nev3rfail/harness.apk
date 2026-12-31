@@ -46,9 +46,11 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import apk.harness.agents.RunningSession
+import apk.harness.chats.AgentState
 import apk.harness.chats.Chat
 import apk.harness.chats.Project
 import apk.harness.chats.UNATTRIBUTED
+import apk.harness.chats.agentState
 import apk.harness.chats.foldHome
 
 /**
@@ -426,21 +428,17 @@ private fun ChatEntry(
         // roster does not name has no agent behind it and takes no marker. The
         // slot keeps its width when it is empty, so the control beside it sits
         // at the same offset on every row.
-        if (agent == null) {
-            Spacer(modifier = Modifier.width(DotSize))
-        } else if (paused) {
+        when (agentState(agent, paused)) {
+            null -> Spacer(modifier = Modifier.width(DotSize))
             // Stopped from the notification until resumed: steady, in a
             // colour no reported state uses.
-            Dot(colour = PausedGrey, alpha = DotFull)
-        } else when (agent.status) {
+            AgentState.Paused -> Dot(colour = PausedGrey, alpha = DotFull)
             // Alive with nothing in hand, which is a thing at rest.
-            "idle" -> Dot(colour = LiveGreen, alpha = DotFull)
+            AgentState.Idle -> Dot(colour = LiveGreen, alpha = DotFull)
             // Stopped on a question, which is the state that wants a person, so
             // it takes a colour of its own.
-            "waiting" -> Dot(colour = LiveAmber, alpha = DotFull)
-            // Busy, and equally a record that has not said yet: unknown is
-            // nearer to working than to waiting.
-            else -> LiveDot()
+            AgentState.Waiting -> Dot(colour = LiveAmber, alpha = DotFull)
+            AgentState.Working -> LiveDot()
         }
         // One control at most, and only where it has something to do.
         when {
