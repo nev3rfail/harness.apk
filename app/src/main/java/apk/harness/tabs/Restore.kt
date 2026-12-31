@@ -65,10 +65,11 @@ fun restorePlan(
         return RestorePlan(startable = emptyList(), dormant = dormant + ungranted + startable, dropped = dropped)
     }
 
-    val ranked = compareByDescending<SavedTab> { it.usedAt }.thenByDescending { recency(it.sessionId) }
+    val moved = (startable + ungranted + dormant).associate { it.sessionId to recency(it.sessionId) }
+    val ranked = compareByDescending<SavedTab> { it.usedAt }.thenByDescending { moved[it.sessionId] }
     val order = startable.sortedWith(ranked)
-    val waiting = ungranted.minWithOrNull(ranked)
-        ?.takeIf { tab -> order.firstOrNull()?.let { ranked.compare(tab, it) < 0 } ?: true }
+    // Asked for only when the tab used last of all waits on the grant alone.
+    val waiting = (startable + ungranted + dormant).minWithOrNull(ranked)?.takeIf { it in ungranted }
     return RestorePlan(startable = order, dormant = dormant + ungranted, dropped = dropped, awaitingGrant = waiting)
 }
 

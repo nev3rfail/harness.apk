@@ -57,8 +57,8 @@ fun encode(saved: SavedTabs): String = JSONObject().apply {
  * line when the tab starts, and the file is one any process of the app's user
  * can write.
  *
- * A file written before tabs carried [SavedTab.usedAt] reads its front as used
- * at 1 and the rest at 0, so the tab it had in front keeps its place.
+ * A file whose tabs carry no [SavedTab.usedAt] reads its front as used at 1 and
+ * the rest at 0, so the tab it had in front keeps its place.
  */
 fun decode(text: String): SavedTabs? {
     val root = runCatching { JSONObject(text) }.getOrNull() ?: return null

@@ -304,6 +304,15 @@ class ClaudeBackendTest {
     }
 
     @Test
+    fun `a settings file that cannot be written is left off the command line`() {
+        val config = File(folder.root, "4.json")
+        // A directory where the settings file would go.
+        File(folder.root, "4.settings.json").mkdirs()
+
+        assertEquals(listOf("--mcp-config", config.absolutePath), ClaudeBackend.mcpConfig(config))
+    }
+
+    @Test
     fun `switching an agent already running is a typed command`() {
         assertEquals("/resume s", ClaudeBackend.switch("s"))
     }

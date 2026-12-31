@@ -84,7 +84,11 @@ interface AgentBackend {
     /** Writes to [out] the line that interrupts the turn in flight, under [requestId]; [out] is left open. */
     fun writeInterrupt(out: OutputStream, requestId: String)
 
-    /** Arguments that point the CLI at the MCP servers [file] describes. */
+    /**
+     * Arguments that point the CLI at the MCP servers [file] describes. An
+     * implementation may write files of its own beside [file], named with
+     * [file]'s name before its extension and a dot, which go when [file] does.
+     */
     fun mcpConfig(file: File): List<String>
 
     /**

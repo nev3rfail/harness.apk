@@ -7,6 +7,7 @@ import java.io.OutputStream
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -53,6 +54,13 @@ class PanelServer(
      * or a credential from a chat that has since gone.
      */
     private val tokens = ConcurrentHashMap<String, Long>()
+
+    /**
+     * What this server's file names start with. Keys count from one on every
+     * screen, and a screen going away discards its files while the next one
+     * writes its own, so the names are this server's alone.
+     */
+    private val namePrefix = "${UUID.randomUUID()}-"
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var socket: ServerSocket? = null
@@ -113,7 +121,7 @@ class PanelServer(
 
         val directory = File(workspace, PANEL_DIRECTORY)
         directory.mkdirs()
-        val file = File(directory, "$key$CONFIG_SUFFIX")
+        val file = File(directory, "$namePrefix$key$CONFIG_SUFFIX")
         file.writeText(configText(listening.localPort, token))
         return file
     }
@@ -127,7 +135,7 @@ class PanelServer(
      */
     fun discard(key: Long) {
         tokens.values.removeAll { it == key }
-        File(workspace, PANEL_DIRECTORY).listFiles { file -> file.name.startsWith("$key.") }
+        File(workspace, PANEL_DIRECTORY).listFiles { file -> file.name.startsWith("$namePrefix$key.") }
             ?.forEach { it.delete() }
     }
 

@@ -140,6 +140,14 @@ class AgentTabs(
     // What each tab knows about following its agent, by key.
     private val following = HashMap<Long, FollowState>()
 
+    // Whether each tab's agent was busy at the last roster, by key, so a turn
+    // is counted once, when it starts.
+    private val busy = HashMap<Long, Boolean>()
+
+    /** Whether the screen is in front, which a turn starting counts as use only while it is. */
+    @Volatile
+    var inFront: Boolean = false
+
     // The conversations whose agent is being started, held from the check that
     // no tab has them until the tab is added.
     private val starting = HashSet<String>()
@@ -237,10 +245,11 @@ class AgentTabs(
      * agents no tab of this screen holds, and answers whether none of them is
      * live afterwards.
      *
-     * Such an agent belongs to a tab that is gone -- closed, or on a screen that
-     * went away -- and its terminal has been hung up, so it is on its way out:
-     * an agent at its prompt exits within a second. A conversation a tab of this
-     * screen holds is not waited for. Off the main thread.
+     * Such an agent carries the tag of a tab that is gone -- closed, or on a
+     * screen that went away -- and its terminal has been hung up, so it is on
+     * its way out: an agent at its prompt exits within a second. An agent with
+     * no tag read, or with the tag of a tab of this screen, is not on its way
+     * out and is not waited for. Off the main thread.
      */
     fun awaitLeftovers(sessionIds: Set<String>): Boolean {
         val began = now()
@@ -252,7 +261,8 @@ class AgentTabs(
                 return true
             }
             val ours = _tabs.value.mapTo(HashSet()) { it.tag }
-            if (holders.any { it.tag in ours } || now() - began >= LEFTOVER_WAIT_MS) return false
+            val exiting = holders.all { it.tag != null && it.tag !in ours }
+            if (!exiting || now() - began >= LEFTOVER_WAIT_MS) return false
             Thread.sleep(LEFTOVER_POLL_MS)
             polls++
         }
@@ -505,9 +515,12 @@ class AgentTabs(
                 val outcome = followDecision(state, agent, time)
                 following[tab.key] = outcome.state
                 if (outcome.confirmed) confirmed += outcome.state.sessionId
-                // An agent working on screen is a tab in use: a turn starts from
-                // the operator's prompt.
-                val used = tab.key == _activeKey.value && agent?.status == BUSY
+                // A turn starting in the tab on screen while the screen is in
+                // front is the operator at work in it.
+                val working = agent?.status == BUSY
+                val started = working && busy[tab.key] != true
+                busy[tab.key] = working
+                val used = started && inFront && tab.key == _activeKey.value
                 val sessionId = outcome.state.sessionId
                 if (sessionId == tab.sessionId && !used) return@map tab
                 changed = true
@@ -562,6 +575,7 @@ class AgentTabs(
 
             _tabs.value = remaining
             following.remove(key)
+            busy.remove(key)
             if (_activeKey.value == key) _activeKey.value = remaining.last().key
             persist()
             closing
@@ -598,6 +612,7 @@ class AgentTabs(
             stopped = true
             scope.cancel()
             following.clear()
+            busy.clear()
             _tabs.value.also { _tabs.value = emptyList() }
         }
         Roster.withdrawTabs(identities)

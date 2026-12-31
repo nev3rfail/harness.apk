@@ -185,6 +185,20 @@ class SavedTabsTest {
     }
 
     @Test
+    fun `a tab without the grant waits for nothing when a live tab was used after it`() {
+        val out = plan(
+            SavedTabs(1, front = a, tabs = listOf(
+                tab(a, usedAt = 300), tab(b, "/storage/emulated/0/unseen", usedAt = 200), tab(c, usedAt = 100),
+            )),
+            live = setOf(a),
+            allFiles = false,
+        )
+
+        assertEquals(c, out.start!!.sessionId)
+        assertNull(out.awaitingGrant)
+    }
+
+    @Test
     fun `a tab without the grant used before the one that starts waits for nothing`() {
         val out = plan(
             SavedTabs(1, front = b, tabs = listOf(tab(a, "/storage/emulated/0/unseen", usedAt = 3), tab(b, usedAt = 5))),

@@ -76,14 +76,18 @@ object ClaudeBackend : AgentBackend {
      * asks whether to use it, although the tab's own config names the same
      * server. The settings, written beside [file], disable the project's server
      * of each name [file] carries; the server [file] describes is not a
-     * project's and stays.
+     * project's and stays. A settings file that cannot be written is left out,
+     * and the question is asked.
      */
     override fun mcpConfig(file: File): List<String> {
         val names = runCatching { JSONObject(file.readText()).getJSONObject("mcpServers").keys().asSequence().toList() }
             .getOrDefault(emptyList())
         val settings = File(file.parentFile, file.nameWithoutExtension + SETTINGS_SUFFIX)
-        settings.writeText(JSONObject().put("disabledMcpjsonServers", JSONArray(names)).toString())
-        return listOf("--mcp-config", file.absolutePath, "--settings", settings.absolutePath)
+        val written = runCatching {
+            settings.writeText(JSONObject().put("disabledMcpjsonServers", JSONArray(names)).toString())
+        }.isSuccess
+        val config = listOf("--mcp-config", file.absolutePath)
+        return if (written) config + listOf("--settings", settings.absolutePath) else config
     }
 
     override fun switch(sessionId: String): String = "/resume $sessionId"

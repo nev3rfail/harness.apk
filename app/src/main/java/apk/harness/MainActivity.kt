@@ -171,7 +171,10 @@ class MainActivity : ComponentActivity() {
         when {
             holdsStorage(this) -> lifecycleScope.launch(Dispatchers.IO) { open(holder, waiting) }
             answer.isEmpty() -> if (replaced) awaitGrant(waiting, awaitingFromRestore)
-            !awaitingFromRestore && !asksAgain(this) ->
+            // A start is not the operator asking: a refusal leaves the tab
+            // dormant and says nothing, every start after it included.
+            awaitingFromRestore -> Unit
+            !asksAgain(this) ->
                 if (runCatching { startActivity(appSettings(this)) }.isFailure) toast(NO_STORAGE)
             else -> toast(NO_STORAGE)
         }
@@ -356,6 +359,7 @@ class MainActivity : ComponentActivity() {
         refuse = { message -> runOnUiThread { toast(message) } },
     ).also {
         tabs = it
+        it.inFront = lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
         val request = pendingOpen.also { pendingOpen = null }
         // Starting an agent binds a socket, stages the home and reads the
         // history, none of which belongs on the thread the screen is drawn on.
@@ -380,7 +384,8 @@ class MainActivity : ComponentActivity() {
 
     /**
      * Opens the tabs a start begins with: the ones that were open, with the one
-     * in front running, or the app's own tab in the home when none were.
+     * used last running -- or the next that starts -- or the app's own tab in
+     * the home when none does.
      *
      * A request from another app, arriving with the start, makes every saved tab
      * come back dormant so the tab it asks for is the one that runs. A request
@@ -421,7 +426,8 @@ class MainActivity : ComponentActivity() {
         val plan = plan(allDormant = false)
         if (plan == null || !tabs.restore(plan)) tabs.openDefault()
         // The tab used last, held back by nothing but the storage permission:
-        // asked for now, and opened on a grant.
+        // asked for now, and opened on a grant. A request arriving while that
+        // dialog is up takes its place, and a grant opens the request.
         plan?.awaitingGrant?.let { awaitGrant(OpenRequest.Open(it.directory, it.sessionId), fromRestore = true) }
     }
 
@@ -500,6 +506,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onPause() {
         super.onPause()
+        tabs?.inFront = false
         showing()?.onPauseView()
         // The last moment the app is visible, and so the last one a start is
         // allowed in. A prompt sent and the phone pocketed turns busy a moment
@@ -512,7 +519,10 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         showing()?.onResumeView()
         // Coming back to a chat answers its ask, as switching to it does.
-        tabs?.let { AgentService.clearAsk(this, it.activeKey.value) }
+        tabs?.let {
+            it.inFront = true
+            AgentService.clearAsk(this, it.activeKey.value)
+        }
         if (Work.count().isNotEmpty()) AgentService.request(this)
     }
 
