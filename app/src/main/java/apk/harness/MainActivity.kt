@@ -377,11 +377,12 @@ class MainActivity : ComponentActivity() {
                     pendingOpen.also { pendingOpen = null }
                 }
                 // A screen that went away during the restore opens nothing.
-                if (isDestroyed) return@launch
-                when (next) {
-                    is OpenRequest.Open -> open(it, next)
-                    is OpenRequest.Refused -> runOnUiThread { toast(next.reason) }
-                    null -> Unit
+                if (!isDestroyed) {
+                    when (next) {
+                        is OpenRequest.Open -> open(it, next)
+                        is OpenRequest.Refused -> runOnUiThread { toast(next.reason) }
+                        null -> Unit
+                    }
                 }
             }
         }
@@ -498,12 +499,13 @@ class MainActivity : ComponentActivity() {
                 replacedWhileAsking = true
                 return@runOnUiThread
             }
+            // Set first: a permission already held answers inside the launch.
+            asking = true
             if (runCatching { storageGrant.launch(STORAGE) }.isFailure) {
+                asking = false
                 awaitingGrant = null
                 toast(NO_STORAGE)
-                return@runOnUiThread
             }
-            asking = true
         }
         return false
     }

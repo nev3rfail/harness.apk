@@ -258,7 +258,7 @@ class AgentTabs(
     /**
      * Waits, up to [LEFTOVER_WAIT_MS], while any of [sessionIds] is live only in
      * agents no tab of this screen holds, and answers whether none of them is
-     * live afterwards.
+     * live afterwards. A screen that has gone stops waiting and answers false.
      *
      * Such an agent carries the tag of a tab that is gone -- closed, or on a
      * screen that went away -- and its terminal has been hung up, so it is on
@@ -566,6 +566,8 @@ class AgentTabs(
      */
     private fun liveElsewhere(sessionId: String): Boolean {
         if (awaitLeftovers(setOf(sessionId))) return false
+        // A screen that went away while waiting tells nobody anything.
+        if (stopped) return true
         refuse(
             "That conversation is still open in an earlier agent. " +
                 "Force-stopping the app from Android's settings ends it.",
@@ -742,7 +744,7 @@ class AgentTabs(
         Roster.refresh()
     }
 
-    internal companion object {
+    private companion object {
         const val TAG = "AgentTabs"
 
         /** What the app's own tab is called until a transcript names it. */
@@ -753,9 +755,6 @@ class AgentTabs(
 
         /** How long a conversation held by an agent on its way out is waited for. */
         const val LEFTOVER_WAIT_MS = 5_000L
-
-        /** How long after the screen leaves the front a turn starting still counts as use. */
-        const val SENT_SLACK_MS = 5_000L
 
         /** How often the roster is read while waiting for one. */
         const val LEFTOVER_POLL_MS = 100L
@@ -768,7 +767,10 @@ class AgentTabs(
 /**
  * Whether a turn starting at [time] counts as the operator's: the screen is in
  * front, or [leftFrontAt] -- when it last left the front, null for never -- is
- * less than [AgentTabs.SENT_SLACK_MS] before it.
+ * less than [SENT_SLACK_MS] before it.
  */
 internal fun inFrontAt(time: Long, inFront: Boolean, leftFrontAt: Long?): Boolean =
-    inFront || (leftFrontAt != null && time - leftFrontAt < AgentTabs.SENT_SLACK_MS)
+    inFront || (leftFrontAt != null && time - leftFrontAt < SENT_SLACK_MS)
+
+/** How long after the screen leaves the front a turn starting still counts as use. */
+internal const val SENT_SLACK_MS = 5_000L

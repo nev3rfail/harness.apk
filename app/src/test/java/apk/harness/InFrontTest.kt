@@ -19,7 +19,7 @@ class InFrontTest {
 
     @Test
     fun `a turn within the slack after leaving counts and one past it does not`() {
-        assertTrue(inFrontAt(time = 10_000L, inFront = false, leftFrontAt = 10_000L - AgentTabs.SENT_SLACK_MS + 1))
-        assertFalse(inFrontAt(time = 10_000L, inFront = false, leftFrontAt = 10_000L - AgentTabs.SENT_SLACK_MS))
+        assertTrue(inFrontAt(time = 10_000L, inFront = false, leftFrontAt = 10_000L - SENT_SLACK_MS + 1))
+        assertFalse(inFrontAt(time = 10_000L, inFront = false, leftFrontAt = 10_000L - SENT_SLACK_MS))
     }
 }
