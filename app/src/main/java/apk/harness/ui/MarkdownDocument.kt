@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -20,10 +21,9 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -211,22 +211,28 @@ private fun rememberDrawing(
     // arriving and going away.
     val holding = rememberUpdatedState(selected != null)
     val accent = MaterialTheme.colorScheme.primary
-    // Each fence's tokens, worked out once per document and off the main
-    // thread. A piece draws plain until its fence's arrive: a fence large
-    // enough for the tokenizing to be noticeable is a fence large enough that
-    // waiting to draw it would be worse.
-    var tokens by remember(prepared) { mutableStateOf(emptyMap<Int, List<Token>>()) }
+    // Each fence's tokens, worked out off the main thread and kept by the
+    // fence itself rather than by the document: a message still arriving is a
+    // new document on every update, and a fence that has not changed keeps its
+    // colour through it. A piece draws plain until its fence's arrive: a fence
+    // large enough for the tokenizing to be noticeable is a fence large enough
+    // that waiting to draw it would be worse. Fences the document no longer
+    // holds are dropped.
+    val tokens = remember { mutableStateMapOf<MarkdownBlock.Code, List<Token>>() }
     LaunchedEffect(prepared) {
-        tokens = withContext(Dispatchers.Default) {
-            prepared.blocks.withIndex().mapNotNull { (index, spanned) ->
-                (spanned.block as? MarkdownBlock.Code)?.let { code ->
-                    grammarFor(code.language)?.let { index to tokenize(code.text, it) }
-                }
-            }.toMap()
+        val fences = prepared.blocks.mapNotNull { it.block as? MarkdownBlock.Code }.toSet()
+        tokens.keys.retainAll(fences)
+        for (code in fences) {
+            if (code in tokens) continue
+            val grammar = grammarFor(code.language) ?: continue
+            tokens[code] = withContext(Dispatchers.Default) { tokenize(code.text, grammar) }
         }
     }
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
+    // What a fence's code is drawn in: the local style with the fence's font
+    // over it, which is what the code's own text ends up laid out in.
+    val codeStyle = LocalTextStyle.current.merge(CodeStyle)
     return Drawing(
         prepared = prepared,
         selected = selected,
@@ -264,10 +270,12 @@ private fun rememberDrawing(
         // One horizontal scroll per fence, shared by its pieces, and the width
         // each of its pieces lays its code out at, measured the first time a
         // piece of it is drawn.
-        fenceScrolls = remember(prepared) { mutableMapOf() },
-        fenceWidths = remember(prepared, density) { mutableMapOf() },
+        // Kept across a new document for the same reason the tokens are.
+        fenceScrolls = remember { mutableMapOf() },
+        fenceWidths = remember(density, codeStyle) { mutableMapOf() },
         measurer = measurer,
         density = density,
+        codeStyle = codeStyle,
     )
 }
 
@@ -281,15 +289,16 @@ private class Drawing(
     val openExternal: ((String) -> kotlin.Unit)?,
     val highlight: Color,
     val palette: Palette,
-    val tokens: Map<Int, List<Token>>,
+    val tokens: Map<MarkdownBlock.Code, List<Token>>,
     val lineBreaks: MarkdownAnnotator,
     val typography: MarkdownTypography,
     val itemBounds: MutableMap<Int, MutableMap<Int, Rect>>,
     val blockTops: MutableMap<Int, Float>,
     val fenceScrolls: MutableMap<Int, ScrollState>,
-    val fenceWidths: MutableMap<Int, Dp>,
+    val fenceWidths: MutableMap<String, Dp>,
     val measurer: TextMeasurer,
     val density: Density,
+    val codeStyle: TextStyle,
 ) {
     private fun boundsOf(block: Int) = itemBounds.getOrPut(block) { mutableMapOf() }
 
@@ -299,17 +308,19 @@ private class Drawing(
         val spanned = prepared.blocks[index]
         val block = spanned.block
         if (block is MarkdownBlock.Code) {
-            Fence(piece, spanned, block)
+            Fence(piece, spanned, block, if (piece == prepared.pieces.last()) 0.dp else BLOCK_GAP)
             return
         }
+        val gap = if (piece == prepared.pieces.last()) 0.dp else BLOCK_GAP
         val unit = unitOf(index, spanned)
         val covered = spanned.lines.inside(selected)
         // Every block that answers whole is pointed at and drawn the same way,
         // so the modifier is built once here and handed to whichever renderer
         // draws the block. The gap after it is outside everything else, so it
-        // is neither drawn as selected nor counted in where the block is.
+        // is neither drawn as selected nor counted in where the block is, and
+        // the last block has none.
         val whole = Modifier
-            .padding(bottom = BLOCK_GAP)
+            .padding(bottom = gap)
             .fillMaxWidth()
             .onGloballyPositioned { blockTops[index] = it.boundsInRoot().top }
             .then(if (covered) Modifier.background(highlight) else Modifier)
@@ -327,7 +338,7 @@ private class Drawing(
             )
         // A table row draws its own background when the selection covers it.
         // Rows paint their own surface, so a whole table's highlight is drawn
-        // on each row as well as behind them. [line] is the header for null.
+        // on each row as well as behind them. Null [lines] is the header.
         val row = { lines: IntRange? ->
             val marked = covered || (lines != null && lines.inside(selected))
             Modifier
@@ -384,13 +395,13 @@ private class Drawing(
      * takes the touches itself and is told the selection in its own numbering.
      */
     @Composable
-    private fun Fence(piece: Piece, spanned: Spanned, block: MarkdownBlock.Code) {
+    private fun Fence(piece: Piece, spanned: Spanned, block: MarkdownBlock.Code, gap: Dp) {
         val index = piece.block
         val body = piece.body ?: return
         val starts = prepared.lineStarts.getValue(index)
         val from = starts[body.first]
         val to = starts.getOrNull(body.last + 1)?.minus(1) ?: block.text.length
-        val fenceTokens = tokens[index]
+        val fenceTokens = tokens[block]
         val code = remember(block.text, body, fenceTokens, palette) {
             colourSlice(block.text, fenceTokens, from, to, palette)
         }
@@ -399,14 +410,15 @@ private class Drawing(
             code = code,
             firstLine = body.first,
             numberWidth = starts.size.toString().length,
-            codeWidth = fenceWidths.getOrPut(index) {
-                val widest = prepared.widest.getValue(index)
-                with(density) { measurer.measure(widest, CodeStyle, softWrap = false).size.width.toDp() }
+            codeWidth = prepared.widest.getValue(index).let { widest ->
+                fenceWidths.getOrPut(widest) {
+                    with(density) { measurer.measure(widest, codeStyle, softWrap = false).size.width.toDp() }
+                }
             },
             scroll = fenceScrolls.getOrPut(index) { ScrollState(0) },
             opens = body.first == 0,
             closes = closes,
-            modifier = if (closes) Modifier.padding(bottom = BLOCK_GAP) else Modifier,
+            modifier = if (closes) Modifier.padding(bottom = gap) else Modifier,
             selected = pieceLinesOf(selected?.let { bodyLinesOf(spanned, it) }, body),
             onPointLine = if (!pointing) null else { line, anchoring ->
                 point.value?.invoke(fenceUnit(index, spanned, body.first + line), anchoring)

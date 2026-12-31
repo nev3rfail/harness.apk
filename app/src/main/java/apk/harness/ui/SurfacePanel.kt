@@ -32,6 +32,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -446,18 +447,25 @@ private fun Prose(
     onScroll: (Scroll) -> Unit,
     openExternal: ((String) -> Unit)?,
 ) {
-    // Split and read off the main thread, once per document. The body is empty
-    // until that is done; a large document blocks nothing while it is. Keyed
-    // on the markdown, so a document replaced on screen never draws the one
-    // before it.
-    var prepared by remember(document.markdown) { mutableStateOf<Prepared?>(null) }
-    LaunchedEffect(document.markdown) {
+    // The anchor is meaningful only while one run of pointing lasts, so it is
+    // remembered here and goes when this composition does. A restored document
+    // arrives with a selection and no anchor, and pointAt reads the selection's
+    // own first line in its place.
+    var anchor by remember(document.path) { mutableStateOf<apk.harness.ide.Unit?>(null) }
+
+    // Split and read off the main thread, once per version of the document. The
+    // body is empty until the first is done; a large document blocks nothing
+    // while it is. A new version of the same file keeps the last one on screen
+    // until it is ready, and another file starts empty, so a document replaced
+    // on screen never draws the one before it.
+    var prepared by remember(document.path) { mutableStateOf<Prepared?>(null) }
+    LaunchedEffect(document.path, document.markdown) {
         prepared = withContext(Dispatchers.Default) { prepare(document.markdown) }
     }
     val ready = prepared ?: return
     // Made once the pieces exist, so the position it starts at lands on a list
-    // that has them.
-    val state = remember(ready) { LazyListState(scroll.piece, scroll.offset) }
+    // that has them, and kept for the file across new versions of it.
+    val state = remember(document.path) { LazyListState(scroll.piece, scroll.offset) }
     // Reported once, as this goes away, because that is the only moment anything
     // reads it. Following the scroll frame by frame would tell the caller the
     // same position several hundred times to answer a question asked once.
@@ -466,31 +474,29 @@ private fun Prose(
         onDispose { report(Scroll(state.firstVisibleItemIndex, state.firstVisibleItemScrollOffset)) }
     }
 
-    // The anchor is meaningful only while one run of pointing lasts, so it is
-    // remembered here and goes when this composition does. A restored document
-    // arrives with a selection and no anchor, and pointAt reads the selection's
-    // own first line in its place.
-    var anchor by remember(document.path) { mutableStateOf<apk.harness.ide.Unit?>(null) }
-
-    LazyMarkdownDocument(
-        prepared = ready,
-        state = state,
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-        selected = selection?.let { it.first..it.last },
-        onPoint = { unit, anchoring ->
-            val next = pointAt(document.path, anchor, selection, unit, anchoring)
-            // A long press is where the anchor is dropped, and a tap that
-            // dropped the selection ended the run of pointing it belonged to.
-            anchor = when {
-                anchoring -> unit
-                next == null -> null
-                else -> anchor
-            }
-            onSelect(next)
-        },
-        openExternal = openExternal,
-    )
+    // Keyed by the document, so what a list remembers per fence (its sideways
+    // scroll) belongs to the document that made it.
+    key(document.path) {
+        LazyMarkdownDocument(
+            prepared = ready,
+            state = state,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+            selected = selection?.let { it.first..it.last },
+            onPoint = { unit, anchoring ->
+                val next = pointAt(document.path, anchor, selection, unit, anchoring)
+                // A long press is where the anchor is dropped, and a tap that
+                // dropped the selection ended the run of pointing it belonged to.
+                anchor = when {
+                    anchoring -> unit
+                    next == null -> null
+                    else -> anchor
+                }
+                onSelect(next)
+            },
+            openExternal = openExternal,
+        )
+    }
 }
 
 @Composable

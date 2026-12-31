@@ -57,7 +57,8 @@ sealed interface Provenance {
  *
  * [lines] is where the row's `[[rows]]` entry sits: in the fence body as the
  * parser reads it, in the document once [promoteCells] has placed the cell. It
- * is what a selected row reports, and null for a row nothing parsed.
+ * is what a selected row reports, and null for a row built in code rather than
+ * read from a body.
  */
 data class CellRow(
     val fields: Map<String, CellValue>,
