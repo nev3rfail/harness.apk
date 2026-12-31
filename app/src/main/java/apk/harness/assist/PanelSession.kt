@@ -68,10 +68,7 @@ class PanelSession(context: Context) :
     private val main = Handler(Looper.getMainLooper())
     /** Counts hides, so a delivery parked before a show is known to be this summon's. */
     private var summon = 0
-    /**
-     * With "Always", what a summon delivered before its show made the panel,
-     * applied to it at that show.
-     */
+    /** What a summon delivered before its show made the panel, applied to it at that show. */
     private val early = ArrayList<Parked>()
 
     /** The panel whose mic request MicActivity is answering. */
@@ -79,7 +76,8 @@ class PanelSession(context: Context) :
     /** The handed-over panel a grant came back for before its re-show claimed it. */
     private var grantFor: PanelState? = null
 
-    private class Parked(val summon: Int, val at: Long, val file: File?, val apply: (PanelState) -> Unit)
+    /** A delivery waiting for a show; [text] whether it is the screen's text. */
+    private class Parked(val summon: Int, val at: Long, val file: File?, val text: Boolean, val apply: (PanelState) -> Unit)
 
     /** The screen going off hides a shown panel, as the lock screen does where one is set. */
     private val screenOff = object : BroadcastReceiver() {
@@ -163,9 +161,9 @@ class PanelSession(context: Context) :
             Show.NotStaged -> state = PanelState.notStaged(context)
             Show.Fresh -> {
                 drop()
-                state = PanelState().also { it.begin(context); it.listenIfGranted() }
+                state = PanelState().also { it.begin(context) }
             }
-            Show.Listen -> state?.let { it.refreshOtherAppsMic(); it.listenIfGranted() }
+            Show.Listen -> state?.refreshOtherAppsMic()
             Show.OwnReShow -> if (state == null) {
                 // The re-show after the mic handover takes its panel back; with
                 // none left to take, the session has nothing to draw.
@@ -176,9 +174,15 @@ class PanelSession(context: Context) :
                     return
                 }
                 // The handover's hide ended any context request, and nothing more comes for
-                // it: chips with nothing attached go off, as at the end of a wait.
+                // it: chips with nothing attached go off, as at the end of a wait. Screen
+                // text the hide cut off, as on a first summon that asks for the
+                // microphone, is asked for again.
+                val textMissing = claimed.screenText && claimed.attachments.none { it is Attachment.ScreenText }
                 claimed.request = timeOut(claimed.request).first
                 claimed.requestEnded()
+                // Text that came while it was hidden is the screen before the dialog; it is asked for again.
+                discardParked()
+                if (textMissing) claimed.chip(this, text = true, shot = false)
                 claimed.refreshOtherAppsMic()
                 if (grantFor === claimed) claimed.micGranted()
                 grantFor = null
@@ -187,20 +191,32 @@ class PanelSession(context: Context) :
         val current = state
         val parked = early.toList()
         early.clear()
-        if ((show == Show.Fresh || show == Show.Listen) && current != null && always()) {
-            // Both chips start on; what this summon delivers is taken with no request.
-            current.screenText = true
-            current.screenshot = true
+        // The panel a summon of the operator's shows; null for any other show.
+        val summoned = current?.takeIf { show == Show.Fresh || show == Show.Listen }
+        if (summoned != null) {
+            // A summon is a request for the screen's text, which the platform
+            // delivers with it: the chip starts on, and the request ends as a
+            // chip's does, at the text, at the wait, or at the chip turned off.
+            // A chip's request still open is kept with it.
+            summoned.screenText = true
+            val open = summoned.request?.takeIf { it.open } ?: ContextRequest(text = false, shot = false)
             val now = SystemClock.uptimeMillis()
-            parked.forEach {
-                if (parkedApplies(it.summon, summon, it.at, now)) it.apply(current) else it.file?.delete()
-            }
-            // What has not come by the wait turns its chip off, as for a request.
-            main.removeCallbacks(alwaysEnded)
-            main.postDelayed(alwaysEnded, CONTEXT_WAIT)
+            val applies = parked.filter { parkedApplies(it.summon, summon, it.at, now) }
+            (parked - applies.toSet()).forEach { it.file?.delete() }
+            // Text delivered before the show is applied and stands until the
+            // summon's own text replaces it within the wait; it counts as the
+            // structure an open screenshot request waits for.
+            val parkedText = applies.any { it.text }
+            summoned.request = open.copy(text = true, gotStructure = open.gotStructure || parkedText)
+            applies.forEach { it.apply(summoned) }
+            main.removeCallbacks(expire)
+            main.postDelayed(expire, CONTEXT_WAIT)
         } else parked.forEach { it.file?.delete() }
         visible = true
         registry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
+        // After the show: asking for the microphone starts MicActivity and hides
+        // the session, which only a shown session can do.
+        if (summoned != null) main.post { if (visible && state === summoned) summoned.listenOnSummon(this) }
     }
 
     override fun onHide() {
@@ -210,7 +226,6 @@ class PanelSession(context: Context) :
         discardParked()
         val handedOver = handingOver
         main.removeCallbacks(expire)
-        main.removeCallbacks(alwaysEnded)
         endContext()
         // The lock screen, home, back, the scrim and the close control all end
         // here; a hide the panel made for itself hands the panel over instead.
@@ -277,18 +292,28 @@ class PanelSession(context: Context) :
      */
     override fun askContext(text: Boolean, shot: Boolean) {
         val current = state ?: return
-        current.request = ContextRequest(text, shot)
-        val flags = SHOW_WITH_ASSIST or if (shot) SHOW_WITH_SCREENSHOT else 0
+        // What an open request still waits for is kept, so a chip tapped during
+        // the summon's wait does not drop the summon's text.
+        val prior = current.request?.takeIf { it.open }
+        val request = ContextRequest(
+            text = text || (prior != null && prior.text && !prior.gotStructure),
+            shot = shot || (prior != null && prior.shot && !prior.gotScreenshot),
+        )
+        current.request = request
+        // The summon's wait ends with the request it was for; this one gets its own wait.
+        main.removeCallbacks(expire)
+        val flags = SHOW_WITH_ASSIST or if (request.shot) SHOW_WITH_SCREENSHOT else 0
         content?.visibility = View.INVISIBLE
         // A frame after the panel has gone or been replaced asks nothing, and
         // draws whatever panel is there again.
         val stale = { !visible || state !== current }
+        val abandon = { current.request = timeOut(current.request).first; endContext() }
         // Two frames: the first draws the panel invisible, the second follows it.
         Choreographer.getInstance().postFrameCallback {
-            if (stale()) { endContext(); return@postFrameCallback }
+            if (stale()) { abandon(); return@postFrameCallback }
             Choreographer.getInstance().postFrameCallback {
-                if (stale()) { endContext(); return@postFrameCallback }
-                Assistant.service?.setDisabledShowContext(Assistant.disabled(context) and flags.inv())
+                if (stale()) { abandon(); return@postFrameCallback }
+                Assistant.service?.setDisabledShowContext(DISABLED_CONTEXT and flags.inv())
                 Assistant.service?.showSession(Assistant.requestArgs(), flags)
                 main.removeCallbacks(expire)
                 main.postDelayed(expire, CONTEXT_WAIT)
@@ -307,26 +332,20 @@ class PanelSession(context: Context) :
         }
     }
 
-    /** The wait after an "Always" summon; a request opened since then keeps its own. */
-    private val alwaysEnded = Runnable {
-        val current = state ?: return@Runnable
-        if (current.request?.open != true) current.requestEnded()
-    }
-
     private fun discardParked() {
         early.forEach { it.file?.delete() }
         early.clear()
     }
 
     /**
-     * Whether [delivery] is to be taken: through this summon's open request,
-     * else with "Always". The platform delivers on every summon, and once,
-     * right after an install, with context no one asked for. With no panel yet,
-     * "Always" parks it for the show.
+     * Whether [delivery] is to be taken: through the panel's open request,
+     * which a summon's show opens for the text. The platform delivers on every
+     * summon, and once, right after an install, with context no one asked for.
+     * With no panel yet, the structure is parked for the show.
      */
     private fun taken(delivery: Delivery): Boolean {
-        val current = state ?: return always()
-        val outcome = current.takeDelivery(delivery, always())
+        val current = state ?: return delivery == Delivery.Structure
+        val outcome = current.takeDelivery(delivery)
         if (outcome.close) {
             main.removeCallbacks(expire)
             endContext()
@@ -334,21 +353,16 @@ class PanelSession(context: Context) :
         return outcome.take
     }
 
-    /** The flags back at the setting's own value, so "Always" is kept, and the panel drawn again. */
+    /** The flags back at their value outside a request, and the panel drawn again. */
     private fun endContext() {
-        Assistant.service?.setDisabledShowContext(Assistant.disabled(context))
+        Assistant.service?.setDisabledShowContext(DISABLED_CONTEXT)
         content?.visibility = View.VISIBLE
     }
 
-    private fun always(): Boolean = Assistant.settings(context).let { it.consented && it.screenContext == ScreenContext.Always }
-
-    /**
-     * [apply] to the panel a delivery is for: the current one, or with
-     * "Always" and no panel yet, the one this summon's show makes.
-     */
-    private fun toPanel(file: File?, apply: (PanelState) -> Unit) {
+    /** [apply] to the panel a delivery is for: the current one, or with no panel yet, the one this summon's show makes. */
+    private fun toPanel(file: File?, text: Boolean, apply: (PanelState) -> Unit) {
         val current = state
-        if (current != null) apply(current) else early += Parked(summon, SystemClock.uptimeMillis(), file, apply)
+        if (current != null) apply(current) else early += Parked(summon, SystemClock.uptimeMillis(), file, text, apply)
     }
 
     /** 29+: the focused app's structure only, so in split screen the text is that app's. */
@@ -368,13 +382,19 @@ class PanelSession(context: Context) :
     }
 
     private fun screenCame(structure: AssistStructure?, content: AssistContent?) {
+        // Not taken by a shown panel's request: the platform delivers a summon's
+        // structure before the show it comes with, so it is parked for that show,
+        // which applies it only within the wait. A summon turns the chip on, so
+        // nothing turned off comes back except through a summon.
         val taken = taken(Delivery.Structure)
-        Log.i(TAG, "assist taken=$taken")
-        if (!taken) return
+        val ahead = !taken && state != null
+        Log.i(TAG, "assist taken=$taken ahead=$ahead")
+        if (!taken && !ahead) return
         val flat = structure?.let { flattenScreen(screenNodes(it), content?.webUri?.toString()) }
         val text = flat?.takeIf { it.isNotEmpty() }?.let { Attachment.ScreenText(appLabel(context, structure), it) }
         Log.i(TAG, "screen text of ${flat?.length ?: 0} characters")
-        toPanel(null) { it.screenTextCame(text) }
+        if (ahead) early += Parked(summon, SystemClock.uptimeMillis(), null, text = true) { it.screenTextCame(text) }
+        else toPanel(null, text = true) { it.screenTextCame(text) }
     }
 
     override fun onHandleScreenshot(screenshot: Bitmap?) {
@@ -382,7 +402,7 @@ class PanelSession(context: Context) :
         Log.i(TAG, "screenshot ${screenshot?.width}x${screenshot?.height} taken=$taken")
         if (!taken) return
         if (screenshot == null) {
-            toPanel(null) { it.screenshotCame(null) }
+            toPanel(null, text = false) { it.screenshotCame(null) }
             return
         }
         val asked = state
@@ -404,7 +424,7 @@ class PanelSession(context: Context) :
                 when {
                     askedIn != summon -> encoded?.file?.delete()
                     current == null && asked == null ->
-                        early += Parked(askedIn, deliveredAt, encoded?.file) { it.screenshotCame(encoded) }
+                        early += Parked(askedIn, deliveredAt, encoded?.file, text = false) { it.screenshotCame(encoded) }
                     current != null && (current === asked || asked == null) -> current.screenshotCame(encoded)
                     else -> encoded?.file?.delete()
                 }
@@ -426,6 +446,7 @@ class PanelSession(context: Context) :
             return
         }
         // A fresh task each time, so nothing an earlier request left behind answers for this one.
+        Log.i(TAG, "asking for the microphone")
         val started = runCatching {
             startAssistantActivity(
                 Intent(context, MicActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK),
@@ -436,6 +457,7 @@ class PanelSession(context: Context) :
             current.notice = MIC_NOT_ASKED
             return
         }
+        Log.i(TAG, "microphone activity started")
         micAsker = current
         Assistant.handOver(current)
         handingOver = true

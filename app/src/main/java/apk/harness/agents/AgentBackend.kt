@@ -71,9 +71,6 @@ interface AgentBackend {
      */
     fun parseEvent(line: String, interruptSent: Boolean): HeadlessEvent
 
-    /** Who receives what the panel sends, named in its disclosures. */
-    val provider: String
-
     /**
      * Writes one user message to [out] as one line: a text block for each of
      * [texts] that is not empty, in order, then [images], each streamed from its
@@ -84,7 +81,11 @@ interface AgentBackend {
     /** Writes to [out] the line that interrupts the turn in flight, under [requestId]; [out] is left open. */
     fun writeInterrupt(out: OutputStream, requestId: String)
 
-    /** Arguments that point the CLI at the MCP servers [file] describes. */
+    /**
+     * Arguments that point the CLI at the MCP servers [file] describes. An
+     * implementation may write files of its own beside [file], named with
+     * [file]'s name before its extension and a dot, which go when [file] does.
+     */
     fun mcpConfig(file: File): List<String>
 
     /**

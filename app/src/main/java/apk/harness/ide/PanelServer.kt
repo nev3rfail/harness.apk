@@ -7,6 +7,7 @@ import java.io.OutputStream
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -54,13 +55,27 @@ class PanelServer(
      */
     private val tokens = ConcurrentHashMap<String, Long>()
 
+    /**
+     * What this server's file names start with. Keys count from one on every
+     * screen, and a screen going away discards its files while the next one
+     * writes its own, so the names are this server's alone.
+     */
+    private val namePrefix = "${UUID.randomUUID()}-"
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var socket: ServerSocket? = null
     private var config: File? = null
+    private var configWritten: String? = null
 
     val port: Int get() = socket?.localPort ?: 0
 
     fun start() {
+        // Files of a process that has gone name tokens no server holds; a
+        // server of this process starts only after the sweep.
+        synchronized(Companion) {
+            if (!swept) File(workspace, PANEL_DIRECTORY).listFiles()?.forEach { it.delete() }
+            swept = true
+        }
         val listening = ServerSocket(0, BACKLOG, InetAddress.getByName(IPV4_LOOPBACK))
         socket = listening
         writeConfig(listening.localPort)
@@ -82,7 +97,10 @@ class PanelServer(
     }
 
     fun stop() {
-        config?.delete()
+        // The home's config is shared with the next screen's server, which may
+        // have written its own already; only this server's text is deleted.
+        config?.takeIf { file -> runCatching { file.readText() }.getOrNull() == configWritten }?.delete()
+        configWritten = null
         config = null
         tokens.clear()
         runCatching { socket?.close() }
@@ -113,7 +131,7 @@ class PanelServer(
 
         val directory = File(workspace, PANEL_DIRECTORY)
         directory.mkdirs()
-        val file = File(directory, "$key$CONFIG_SUFFIX")
+        val file = File(directory, "$namePrefix$key$CONFIG_SUFFIX")
         file.writeText(configText(listening.localPort, token))
         return file
     }
@@ -122,11 +140,13 @@ class PanelServer(
      * Forgets a chat's config and its token.
      *
      * Called when the chat goes, because a token outliving the chat it was
-     * issued to is a credential nobody owns.
+     * issued to is a credential nobody owns. Every file named for the chat goes
+     * with it: the config, and what the backend wrote beside it.
      */
     fun discard(key: Long) {
         tokens.values.removeAll { it == key }
-        File(File(workspace, PANEL_DIRECTORY), "$key$CONFIG_SUFFIX").delete()
+        File(workspace, PANEL_DIRECTORY).listFiles { file -> file.name.startsWith("$namePrefix$key.") }
+            ?.forEach { it.delete() }
     }
 
     /**
@@ -141,7 +161,9 @@ class PanelServer(
     private fun writeConfig(port: Int) {
         tokens[appToken] = NO_CHAT
         val file = File(workspace, CONFIG_NAME)
-        file.writeText(configText(port, appToken))
+        val text = configText(port, appToken)
+        file.writeText(text)
+        configWritten = text
         config = file
     }
 
@@ -234,6 +256,9 @@ class PanelServer(
     }
 
     private companion object {
+        /** Whether this process has cleared the panel directory. */
+        var swept = false
+
         const val TAG = "PanelServer"
         const val SERVER_NAME = "harness"
         const val CONFIG_NAME = ".mcp.json"

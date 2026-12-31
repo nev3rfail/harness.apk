@@ -11,27 +11,10 @@ class AssistantFileTest {
     @get:Rule
     val folder = TemporaryFolder()
 
-    private val both = SHOW_WITH_ASSIST or SHOW_WITH_SCREENSHOT
-
-    @Test
-    fun `context is disabled unless the setting is always and consent is recorded`() {
-        assertEquals(both, disabledContext(ScreenContext.Ask, consented = false))
-        assertEquals(both, disabledContext(ScreenContext.Ask, consented = true))
-        assertEquals(both, disabledContext(ScreenContext.Always, consented = false))
-        assertEquals(0, disabledContext(ScreenContext.Always, consented = true))
-    }
-
-    @Test
-    fun `a withdrawal disables context again and keeps the microphone record`() {
-        val withdrawn = AssistantSettings(consented = true, screenContext = ScreenContext.Always, micAsked = true).withdrawn()
-        assertEquals(AssistantSettings(consented = false, screenContext = ScreenContext.Ask, micAsked = true), withdrawn)
-        assertEquals(both, disabledContext(withdrawn.screenContext, withdrawn.consented))
-    }
-
     @Test
     fun `the settings are read back as they were written`() {
         val file = File(folder.root, "assistant.json")
-        val settings = AssistantSettings(consented = true, screenContext = ScreenContext.Always, micAsked = true)
+        val settings = AssistantSettings(micAsked = true)
         writeAssistant(file, settings)
         assertEquals(settings, readAssistant(file))
     }
@@ -43,15 +26,24 @@ class AssistantFileTest {
     }
 
     @Test
+    fun `a file with the consent fields reads with the microphone record kept`() {
+        assertEquals(
+            AssistantSettings(micAsked = true),
+            decodeAssistant("""{"consented":true,"screenContext":"always","micAsked":true}"""),
+        )
+        assertEquals(AssistantSettings(), decodeAssistant("""{"consented":true,"screenContext":"always"}"""))
+    }
+
+    @Test
+    fun `outside a request the screenshot is disabled and the screen text is not`() {
+        assertEquals(SHOW_WITH_SCREENSHOT, DISABLED_CONTEXT)
+    }
+
+    @Test
     fun `the microphone is blocked only when denied with no rationale after an earlier request`() {
         assertEquals(true, micBlocked(granted = false, rationale = false, askedBefore = true))
         assertEquals(false, micBlocked(granted = false, rationale = false, askedBefore = false))
         assertEquals(false, micBlocked(granted = false, rationale = true, askedBefore = true))
         assertEquals(false, micBlocked(granted = true, rationale = false, askedBefore = true))
-    }
-
-    @Test
-    fun `an unknown value reads as ask and keeps the consent`() {
-        assertEquals(AssistantSettings(consented = true, screenContext = ScreenContext.Ask), decodeAssistant("""{"consented":true,"screenContext":"sometimes","extra":1}"""))
     }
 }

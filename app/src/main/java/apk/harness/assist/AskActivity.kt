@@ -96,7 +96,7 @@ class AskActivity : ComponentActivity(), PanelHost {
             staged = Bootstrap(this).isInstalled(),
         )
         if (show == Show.Listen && !(summoned && intent?.action in SHARE_ACTIONS)) {
-            if (summoned && intent?.action == Intent.ACTION_ASSIST && systemSummoned()) current?.listenIfGranted()
+            if (summoned && intent?.action == Intent.ACTION_ASSIST && systemSummoned()) current?.listenOnSummon(this)
             return
         }
         current?.dismiss()
@@ -106,7 +106,7 @@ class AskActivity : ComponentActivity(), PanelHost {
             else -> PanelState().also { panel ->
                 panel.begin(this)
                 when (intent?.action) {
-                    Intent.ACTION_ASSIST -> if (systemSummoned()) panel.listenIfGranted()
+                    Intent.ACTION_ASSIST -> if (systemSummoned()) panel.listenOnSummon(this)
                     in SHARE_ACTIONS -> panel.fromShare(this, askRequest(handedOf(intent, ::ownAuthority, senderAccess(), senderDecides = Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM)))
                 }
             }
