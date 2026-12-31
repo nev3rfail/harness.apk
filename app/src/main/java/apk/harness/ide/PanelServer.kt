@@ -122,11 +122,13 @@ class PanelServer(
      * Forgets a chat's config and its token.
      *
      * Called when the chat goes, because a token outliving the chat it was
-     * issued to is a credential nobody owns.
+     * issued to is a credential nobody owns. Every file named for the chat goes
+     * with it: the config, and what the backend wrote beside it.
      */
     fun discard(key: Long) {
         tokens.values.removeAll { it == key }
-        File(File(workspace, PANEL_DIRECTORY), "$key$CONFIG_SUFFIX").delete()
+        File(workspace, PANEL_DIRECTORY).listFiles { file -> file.name.startsWith("$key.") }
+            ?.forEach { it.delete() }
     }
 
     /**

@@ -4,6 +4,7 @@ import apk.harness.chats.Project
 import apk.harness.chats.flatten
 import java.io.File
 import java.io.OutputStream
+import org.json.JSONArray
 import org.json.JSONObject
 
 /**
@@ -66,7 +67,24 @@ object ClaudeBackend : AgentBackend {
 
     override fun writeInterrupt(out: OutputStream, requestId: String) = writeClaudeInterrupt(out, requestId)
 
-    override fun mcpConfig(file: File): List<String> = listOf("--mcp-config", file.absolutePath)
+    /**
+     * The servers [file] describes, and settings that stand down a project
+     * server of the same name.
+     *
+     * The app's home holds an app-wide `.mcp.json` for a session started outside
+     * a tab, and the CLI in a directory below the home finds it by walking up and
+     * asks whether to use it, although the tab's own config names the same
+     * server. The settings, written beside [file], disable the project's server
+     * of each name [file] carries; the server [file] describes is not a
+     * project's and stays.
+     */
+    override fun mcpConfig(file: File): List<String> {
+        val names = runCatching { JSONObject(file.readText()).getJSONObject("mcpServers").keys().asSequence().toList() }
+            .getOrDefault(emptyList())
+        val settings = File(file.parentFile, file.nameWithoutExtension + SETTINGS_SUFFIX)
+        settings.writeText(JSONObject().put("disabledMcpjsonServers", JSONArray(names)).toString())
+        return listOf("--mcp-config", file.absolutePath, "--settings", settings.absolutePath)
+    }
 
     override fun switch(sessionId: String): String = "/resume $sessionId"
 
@@ -113,6 +131,9 @@ object ClaudeBackend : AgentBackend {
 
     private const val PROC = "/proc"
     private const val TRANSCRIPT_SUFFIX = ".jsonl"
+
+    /** What a tab's settings file adds to the name of its MCP config. */
+    private const val SETTINGS_SUFFIX = ".settings.json"
 }
 
 /**
