@@ -62,7 +62,10 @@ you are told so and nothing was sent.
 ## The shell
 
 Your shell is bash from a relocated Termux userland rather than Android's
-toybox, so `git`, `grep`, `sed`, `awk` and the rest behave as you expect.
+toybox, so `git`, `sed`, `awk` and the rest behave as you expect. In your Bash
+tool `grep`, `find` and `rg` are Claude Code's own shell functions, running the
+ugrep, bfs and ripgrep built into it; `command grep` and `command find` reach
+the userland's GNU tools.
 
 - **`$PREFIX` is not `/usr`.** It is `root/usr` inside the app's data directory.
   Absolute paths from documentation and from memory are wrong here. Ask the
@@ -83,5 +86,7 @@ These fail quietly or confusingly rather than with a clear error.
    Print a URL and it becomes a hyperlink the operator taps -- the cheapest
    route, and it asks nobody. `open_in_phone_app` is everything else: a file to
    another app, a settings screen, a mail, another app to the front.
-4. **No self-update.** The app stages the version of you that it downloaded and
-   verified, and the updater is switched off. Leave the installed binary alone.
+4. **You cannot be executed directly.** The binary is musl and its loader is
+   not at `/lib`, so `~/.local/bin/claude` fails to start by path. `claude` on
+   `PATH` is `~/agents/claude.sh`, which runs it under the loader; Claude Code's
+   own updater works and keeps its versions in `~/.local/share/claude/versions`.

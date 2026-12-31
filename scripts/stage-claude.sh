@@ -98,11 +98,14 @@ verify_loader() {
   done
 }
 
-# The loader carries the prefix inside it -- see the /etc patch below -- so a
-# cached one is only good for the prefix it was built for.
+# The loader carries the prefix inside it -- see the /etc patch below -- and the
+# program patch, so a cached one is only good for the prefix and the patch it
+# was built with.
+program_patch=$ROOT/scripts/musl-loader-program.patch
 stamp=$CACHE/$MUSL_ARCH/prefix
+build_key="$PREFIX $(sha256sum "$program_patch" | cut -d' ' -f1)"
 cached_loader() {
-  [ -f "$CACHE/$MUSL_ARCH/$LOADER" ] && [ "$(cat "$stamp" 2>/dev/null)" = "$PREFIX" ]
+  [ -f "$CACHE/$MUSL_ARCH/$LOADER" ] && [ "$(cat "$stamp" 2>/dev/null)" = "$build_key" ]
 }
 
 if [ -n "$SUPPLIED_LOADER" ]; then
@@ -136,6 +139,14 @@ elif ! cached_loader; then
   # name takes its full timeout to fail. Pointing libc at the staged directory
   # is what makes getaddrinfo work at all, which is the resolver behind fetch.
   sed -i "s|\"/etc/|\"$PREFIX/etc/|g" "$src"/src/network/*.c
+
+  # Run as a command, the loader takes its first argument as the program to
+  # load. Claude Code runs its own executable -- the loader, here -- under a
+  # tool's name with the tool's flags (`exec -a ugrep <self> -G ...`), and
+  # without the program in front. With HARNESS_LOADER_PROGRAM set, the loader
+  # loads that program and hands it every argument and the name it was run
+  # under, so the executable Claude Code names behaves as Claude Code.
+  patch -p1 -d "$src" < "$program_patch" >/dev/null
 
   # Android grants an app an allowlist of syscalls that omits the legacy calls
   # bionic never makes, and answers the rest with SECCOMP_RET_KILL_PROCESS. musl
@@ -177,7 +188,7 @@ elif ! cached_loader; then
 
   mkdir -p "$CACHE/$MUSL_ARCH"
   cp "$build/lib/libc.so" "$CACHE/$MUSL_ARCH/$LOADER"
-  printf '%s' "$PREFIX" > "$stamp"
+  printf '%s' "$build_key" > "$stamp"
 fi
 cp "$CACHE/$MUSL_ARCH/$LOADER" "$OUT/$LOADER"
 chmod 755 "$OUT/$LOADER"

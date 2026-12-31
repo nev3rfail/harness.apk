@@ -1,23 +1,9 @@
 #!/system/bin/sh
-# How the agent is started. This is the file to edit to change that.
+# Which agent a tab runs, and with what. This file is yours: the app writes it
+# only when it is absent, so an edit stands and deleting it brings back this one.
 #
-# The loader runs as a program with the agent as its argument, so the download is
-# stored exactly as it arrived and needs no execute bit. On x86_64 the tracer goes
-# in front: Android's seccomp allowlist covers only the *at syscalls bionic uses,
-# and the agent's runtime calls the legacy ones where the ABI still has them.
-# aarch64 never had them, so HARNESS_SHIM is empty there.
-
-# A shell that starts this carries the wrapper's preload, which is bionic and
-# cannot relocate against the agent's musl.
-unset LD_PRELOAD
-
-# Bun resolves names through libc for fetch and c-ares for dns. c-ares finds no
-# /etc/resolv.conf, falls back to a loopback nameserver nothing answers, and
-# waits out its timeout; a preload names the resolvers instead.
-export BUN_OPTIONS="--preload $HARNESS_ETC/setdns.js"
-
-# The staged binary is the one the app downloaded and verified.
-export DISABLE_AUTOUPDATER=1
+# The agents themselves are app-owned scripts under ~/agents, rewritten on every
+# install. To run another agent, add a script and exec it here.
 
 # --continue reopens the most recent conversation in this directory, which is the
 # one the app resolves for a tab it opens itself. With nothing to continue it
@@ -46,7 +32,4 @@ if [ "$#" -eq 0 ]; then
     fi
 fi
 
-if [ -n "$HARNESS_SHIM" ]; then
-    exec "$HARNESS_SHIM" "$HARNESS_LOADER" "$HARNESS_AGENT" --ide "$@"
-fi
-exec "$HARNESS_LOADER" "$HARNESS_AGENT" --ide "$@"
+exec "$HOME/agents/claude.sh" --ide "$@"

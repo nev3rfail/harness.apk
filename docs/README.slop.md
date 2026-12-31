@@ -109,8 +109,10 @@ never reach the PLT, so nothing outside the library can redirect them. The loade
 therefore built with the staged directory compiled in, and the app writes the resolver
 file there. Every channel's application id is the same eleven characters, so the staged
 copy of the loader is retargeted byte for byte at whichever one is running. The `dns`
-module goes through the runtime's own c-ares instead, which is named directly by a preload
-the app writes and points `BUN_OPTIONS` at.
+module goes through the runtime's own c-ares instead. On x86_64 the tracer's `/etc`
+redirect answers it; the app also writes `setdns.js`, a preload naming the resolvers, which
+releases of Claude Code that honour `--preload` in `BUN_OPTIONS` can be pointed at. Later
+releases ignore that variable's flags, so the shipped scripts do not set it.
 
 Both loaders carry it, so libc's own opens do not depend on the tracer on either
 architecture. The tracer's `/etc` redirect still covers what the runtime opens outside
@@ -157,19 +159,28 @@ but resolves no names.
 
 ## How the agent is started
 
-Three shell scripts in the app's own directory, staged from the APK's assets when absent
-and left alone when present, so the invocation changes without a build:
+Claude Code lives where its own installer puts it: `~/.local/bin/claude`, a symlink into
+`~/.local/share/claude/versions/<version>`. The app downloads and verifies the first
+version into that layout; Claude Code's updater adds later ones and repoints the link.
 
-- `launcher.sh` assembles the platform and execs `agent.sh`
-- `agent.sh` names the command, its flags, and the Bun preload
-- `shell.sh` is what the agent is handed as `$SHELL`
+Scripts in the app's own directory, none spelling an absolute path. Everything they need
+arrives as `HARNESS_*` in the pty environment, so one copy serves every channel.
 
-None of them spells an absolute path. Everything they need arrives as `HARNESS_*` in the
-pty environment, so one copy serves every channel and a diff against the asset shows
-exactly what was changed on a device. Deleting one restores the shipped copy on the next
-launch.
-
-The agent's own updater is switched off: the staged binary is the one the app verified.
+- `launcher.sh` assembles the platform and runs `agent.sh`. App-owned, rewritten on every
+  install.
+- `agents/claude.sh` starts Claude Code: it runs the musl loader, behind the tracer on
+  x86_64, with `HARNESS_LOADER_PROGRAM` naming `~/.local/bin/claude`. With that variable
+  set the loader runs the program it names with every argument and `argv[0]` as given, so
+  Claude Code's own executable -- the loader, as Claude Code sees it -- also answers when
+  Claude Code runs it under a tool's name (`ugrep`, `bfs`, `rg`) or with its own flags.
+  `~/bin/claude` links to it. App-owned, rewritten on every install.
+- `agent.sh` says which agent a tab runs: `~/agents/claude.sh --ide`, with `--continue`
+  when the directory has a conversation. The operator's: written when absent or when it
+  is still a copy the app shipped, and otherwise left alone. Deleting it restores the
+  shipped copy on the next launch.
+- `headless.sh` runs `agents/claude.sh` for the panel. App-owned.
+- `shell.sh` is the userland's bash with termux-exec preloaded, the tab's shell after the
+  agent exits and `$SHELL` for programs that start one. App-owned.
 
 ## Terminal
 

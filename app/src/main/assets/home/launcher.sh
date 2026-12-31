@@ -21,10 +21,14 @@ export FORCE_HYPERLINK=1
 # Toybox: what there is to run without a userland.
 export SHELL=/system/bin/sh
 
-# The shell can start the agent too, through the same script this launcher uses.
+# A `claude` on PATH starts Claude Code through the script that knows how, for
+# a shell, a script or another program. ~/.local/bin is where Claude Code's
+# installer keeps the binary, which cannot be executed directly here, so it
+# comes after ~/bin: the installer's checks find it on PATH and `claude` still
+# resolves to the script.
 mkdir -p "$HARNESS_HOME/bin"
-ln -sf "$HARNESS_HOME/agent.sh" "$HARNESS_HOME/bin/claude"
-export PATH="$HARNESS_HOME/bin:$PATH"
+ln -sfn "$HARNESS_HOME/agents/claude.sh" "$HARNESS_HOME/bin/claude"
+export PATH="$HARNESS_HOME/bin:$HARNESS_HOME/.local/bin:$PATH"
 
 if [ -x "$HARNESS_PREFIX/bin/bash" ]; then
     export PREFIX="$HARNESS_PREFIX"
@@ -33,6 +37,9 @@ if [ -x "$HARNESS_PREFIX/bin/bash" ]; then
     export TERMUX_APP__DATA_DIR="$HARNESS_DATA"
     # In the environment as well as in the wrapper, so a parent finds these too.
     export PATH="$HARNESS_PREFIX/bin:$PATH"
+    # The wrapper, for the tab's shell and whatever else starts $SHELL. Claude
+    # Code's Bash tool passes it over for the userland's bash, so its commands
+    # run without termux-exec.
     export SHELL="$HARNESS_HOME/shell.sh"
 fi
 

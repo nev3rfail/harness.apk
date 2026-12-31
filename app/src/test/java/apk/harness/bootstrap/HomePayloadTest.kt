@@ -81,7 +81,7 @@ class HomePayloadTest {
     fun `a missing script is written and made executable`() {
         val into = folder.newFolder()
 
-        stageScripts(listOf("agent.sh"), ::open, into)
+        stageOperatorScript("agent.sh", emptySet(), ::open, into)
 
         val script = File(into, "agent.sh")
         assertEquals("the invocation", script.readText())
@@ -95,11 +95,31 @@ class HomePayloadTest {
         val bytes = script.readBytes()
         script.setExecutable(false, false)
 
-        stageScripts(listOf("agent.sh"), ::open, into)
+        stageOperatorScript("agent.sh", setOf(sha256OfText("an old shipped copy")), ::open, into)
 
         assertArrayEquals(bytes, script.readBytes())
         assertTrue(script.canExecute())
     }
+
+    @Test
+    fun `a copy the app shipped is replaced by the current one`() {
+        val into = folder.newFolder()
+        val script = File(into, "agent.sh").apply { writeText("an old shipped copy") }
+
+        stageOperatorScript("agent.sh", setOf(sha256OfText("an old shipped copy")), ::open, into)
+
+        assertEquals("the invocation", script.readText())
+    }
+
+    @Test
+    fun `the agent script in the assets is one the app knows it shipped`() {
+        // A change to agent.sh adds its hash, so a device holding this copy
+        // gets the next one rather than keeping it as an edit.
+        assertTrue(sha256(File("src/main/assets/agent.sh")) in SHIPPED_AGENT_SCRIPTS)
+    }
+
+    private fun sha256OfText(text: String): String =
+        sha256(folder.newFile().apply { writeText(text) })
 
     @Test
     fun `a matching stamp is the only thing that skips the copy`() {

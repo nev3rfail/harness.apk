@@ -1,5 +1,10 @@
 #!/system/bin/sh
-# The shell the agent is handed, which is the userland's bash.
+# The userland's bash with termux-exec in front: the shell a tab drops into
+# once the agent exits, and $SHELL for whatever else starts one. Claude Code's
+# Bash tool does not run it: it wants a $SHELL named bash or zsh, so it runs the
+# userland's bash from PATH, without the preload.
+#
+# Do not edit: the app rewrites this file on every install.
 #
 # The indirection is what termux-exec costs. That library is how
 # `#!/usr/bin/env` resolves on a device with no /usr, and it works by being

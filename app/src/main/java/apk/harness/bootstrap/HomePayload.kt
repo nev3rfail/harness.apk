@@ -69,24 +69,37 @@ fun copyAssets(
 }
 
 /**
- * Writes each of [names] into [into] from the assets root.
- *
- * A name already on the device is left exactly as it is, so an edit made there
- * stands and deleting the file is how the device asks for the shipped one back.
- * The execute bit is set whichever way the file got there: a copy carries
- * content and not permissions, and an editor on the device can take the bit off
- * a file this leaves alone.
+ * SHA-256 of every `agent.sh` the app has shipped, the current asset included.
+ * A device holding one of these holds no edit of the operator's.
  */
-fun stageScripts(names: List<String>, open: (String) -> InputStream, into: File) {
-    for (name in names) {
-        val script = File(into, name)
-        if (!script.isFile) {
-            open(name).use { input ->
-                script.outputStream().use { output -> input.copyTo(output) }
-            }
+val SHIPPED_AGENT_SCRIPTS = setOf(
+    // These three ran the loader with the binary as its program and the
+    // updater switched off.
+    "badb454be2e45cb41d5eb537699ce1f2fe0c9c155f0c6442caac9b966e451377",
+    "ef3209782b3c05f04d4d50827a411691b004356df965e61176a0504c6ba61904",
+    "dd610089eedd0d4dcf80bc96e6f12156f25c2616beba4f0cb90155efb7d9f1d6",
+    // Runs ~/agents/claude.sh.
+    "b96936cf72fc6701aaa3538e826c7a6e09c9189e37ed5b69ae0189c5cf7039c1",
+)
+
+/**
+ * Writes [name] into [into] from the assets root when it is absent or still
+ * byte for byte one of the [shipped] copies.
+ *
+ * Any other content is the operator's and is left exactly as it is, so an edit
+ * made on the device stands and deleting the file is how the device asks for
+ * the shipped one back. The execute bit is set whichever way the file got
+ * there: a copy carries content and not permissions, and an editor on the
+ * device can take the bit off a file this leaves alone.
+ */
+fun stageOperatorScript(name: String, shipped: Set<String>, open: (String) -> InputStream, into: File) {
+    val script = File(into, name)
+    if (!script.isFile || sha256(script) in shipped) {
+        open(name).use { input ->
+            script.outputStream().use { output -> input.copyTo(output) }
         }
-        script.setExecutable(true, true)
     }
+    script.setExecutable(true, true)
 }
 
 /**

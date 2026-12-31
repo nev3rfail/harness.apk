@@ -44,12 +44,12 @@ inputs are cited and the arithmetic is yours. Mark it `reasoned` and name the
 derivation, so the operator can see it is a calculation rather than a guess.
 
 **An experiment you ran is a record; what it implies is not.** They are two
-claims and the second is `reasoned`. Measured here: `grep --version` under the
-preload answers *GNU grep 3.12, exit 0*, which is read and true -- and *the grep
-bug is fixed* is a conclusion from it, and the wrong one, because `grep` is a
-shell function wrapping `ugrep` and every call still fails. Cite the command,
-mark the conclusion, and before either, check that what you ran is what the claim
-is about.
+claims and the second is `reasoned`. Measured here: `grep --version` in the
+operator's shell answers *GNU grep 3.12, exit 0*, which is read and true -- and
+*your Bash tool's grep is GNU grep* is a conclusion from it, and the wrong one,
+because there `grep` is a shell function that runs the ugrep built into Claude
+Code. Cite the command, mark the conclusion, and before either, check that what
+you ran is what the claim is about.
 
 **A mark covers the value's whole extent.** If half came from the page and half
 from you, the half from you is a separate claim with nowhere to mark it, so it

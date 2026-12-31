@@ -1,0 +1,23 @@
+--- a/ldso/dynlink.c
++++ b/ldso/dynlink.c
+@@ -1862,10 +1862,18 @@
+ 	} else {
+ 		int fd;
+ 		char *ldname = argv[0];
++		char *program = libc.secure ? 0 : getenv("HARNESS_LOADER_PROGRAM");
+ 		size_t l = strlen(ldname);
+ 		if (l >= 3 && !strcmp(ldname+l-3, "ldd")) ldd_mode = 1;
+-		argv++;
+-		while (argv[0] && argv[0][0]=='-' && argv[0][1]=='-') {
++		if (program && !*program) program = 0;
++		if (program) {
++			/* Named by the environment, the program runs in place of the
++			 * loader: every argument is its own, and argv[0] stays the
++			 * name the loader was run under. */
++			replace_argv0 = ldname;
++			argv[0] = program;
++		} else argv++;
++		while (!program && argv[0] && argv[0][0]=='-' && argv[0][1]=='-') {
+ 			char *opt = argv[0]+2;
+ 			*argv++ = (void *)-1;
+ 			if (!*opt) {
