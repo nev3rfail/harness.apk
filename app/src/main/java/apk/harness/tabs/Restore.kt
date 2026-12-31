@@ -3,14 +3,22 @@ package apk.harness.tabs
 import apk.harness.agents.isSessionId
 
 /**
- * What a start does with the tabs that were open: the one it starts, the ones
- * it brings back dormant, and the ones it drops.
+ * What a start does with the tabs that were open: the ones it can start, best
+ * first, the ones it brings back dormant, and the ones it drops.
+ *
+ * The first of [startable] that starts is the one that runs; the rest stay
+ * dormant. [awaitingGrant] is the tab used last when it waits for nothing but
+ * the storage permission, which is asked for so it can open after the start.
  */
 data class RestorePlan(
-    val start: SavedTab?,
+    val startable: List<SavedTab>,
     val dormant: List<SavedTab>,
     val dropped: List<SavedTab>,
-)
+    val awaitingGrant: SavedTab? = null,
+) {
+    /** The tab the plan starts first. */
+    val start: SavedTab? get() = startable.firstOrNull()
+}
 
 /**
  * The plan for [saved], decided before anything starts.
@@ -22,8 +30,9 @@ data class RestorePlan(
  *   in the history.
  * - A conversation [live] names -- an agent from an earlier screen may still be
  *   running or still writing -- is kept dormant, so it never gets a second writer.
- * - The tab in front starts. When it cannot, the one that can start whose
- *   transcript moved last, by [recency], starts instead.
+ * - The tabs that can start are ranked by when the operator last used them, then
+ *   by when their transcript moved, by [recency]. The first is the one to start;
+ *   the start falls to the next when one is refused.
  * - Everything else is dormant. With [allDormant] -- a request from outside that
  *   names the tab it wants started -- nothing starts.
  */
@@ -39,23 +48,28 @@ fun restorePlan(
     val dropped = mutableListOf<SavedTab>()
     val startable = mutableListOf<SavedTab>()
     val dormant = mutableListOf<SavedTab>()
+    val ungranted = mutableListOf<SavedTab>()
 
     for (tab in saved.tabs.distinctBy { it.sessionId }) {
         val inside = insideApp(tab.directory)
         when {
             !isSessionId(tab.sessionId) -> dropped += tab
-            !inside && !allFiles -> dormant += tab
+            !inside && !allFiles -> ungranted += tab
             !exists(tab.directory) -> if (inside) dropped += tab else dormant += tab
             tab.sessionId in live -> dormant += tab
             else -> startable += tab
         }
     }
 
-    if (allDormant) return RestorePlan(start = null, dormant = dormant + startable, dropped = dropped)
+    if (allDormant) {
+        return RestorePlan(startable = emptyList(), dormant = dormant + ungranted + startable, dropped = dropped)
+    }
 
-    val start = startable.firstOrNull { it.sessionId == saved.front }
-        ?: startable.maxByOrNull { recency(it.sessionId) }
-    return RestorePlan(start = start, dormant = dormant + (startable - listOfNotNull(start)), dropped = dropped)
+    val ranked = compareByDescending<SavedTab> { it.usedAt }.thenByDescending { recency(it.sessionId) }
+    val order = startable.sortedWith(ranked)
+    val waiting = ungranted.minWithOrNull(ranked)
+        ?.takeIf { tab -> order.firstOrNull()?.let { ranked.compare(tab, it) < 0 } ?: true }
+    return RestorePlan(startable = order, dormant = dormant + ungranted, dropped = dropped, awaitingGrant = waiting)
 }
 
 /** A request to open an agent from outside the app. */

@@ -17,15 +17,27 @@ class SavedTabsTest {
     private val b = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
     private val c = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
 
-    private fun tab(id: String, directory: String = "/app/files") = SavedTab(directory, id, "claude", "home")
+    private fun tab(id: String, directory: String = "/app/files", usedAt: Long = 0L) =
+        SavedTab(directory, id, "claude", "home", usedAt)
 
     // ---- the file ----
 
     @Test
     fun `the tabs are read back as they were written`() {
-        val saved = SavedTabs(3, front = b, tabs = listOf(tab(a), tab(b, "/work")))
+        val saved = SavedTabs(3, front = b, tabs = listOf(tab(a), tab(b, "/work", usedAt = 42)))
 
         assertEquals(saved, decode(encode(saved)))
+    }
+
+    @Test
+    fun `a file without use times reads its front as the one used last`() {
+        val text = """{"generation":1,"front":"$b","tabs":[""" +
+            """{"directory":"/app/files","sessionId":"$a","backend":"claude","label":"home"},""" +
+            """{"directory":"/app/files","sessionId":"$b","backend":"claude","label":"home"}]}"""
+
+        val read = decode(text)!!
+        assertEquals(listOf(0L, 1L), read.tabs.map { it.usedAt })
+        assertEquals(b, plan(read).start!!.sessionId)
     }
 
     @Test
@@ -131,16 +143,28 @@ class SavedTabsTest {
     )
 
     @Test
-    fun `the tab in front starts and the rest come back parked`() {
-        val out = plan(SavedTabs(1, front = b, tabs = listOf(tab(a), tab(b), tab(c, "/work"))))
+    fun `the tab used last starts and the rest wait their turn`() {
+        val out = plan(
+            SavedTabs(1, front = b, tabs = listOf(tab(a, usedAt = 5), tab(b, usedAt = 9), tab(c, "/work", usedAt = 7))),
+        )
 
-        assertEquals(b, out.start!!.sessionId)
-        assertEquals(setOf(a, c), out.dormant.map { it.sessionId }.toSet())
+        assertEquals(listOf(b, c, a), out.startable.map { it.sessionId })
+        assertEquals(emptyList<SavedTab>(), out.dormant)
+    }
+
+    @Test
+    fun `use outranks a transcript that moved later`() {
+        val out = plan(
+            SavedTabs(1, front = a, tabs = listOf(tab(a, usedAt = 9), tab(b, usedAt = 5))),
+            recency = mapOf(a to 1, b to 100),
+        )
+
+        assertEquals(a, out.start!!.sessionId)
     }
 
     @Test
     fun `a directory in the app that is gone is dropped`() {
-        val out = plan(SavedTabs(1, front = a, tabs = listOf(tab(a, "/app/gone"), tab(b))))
+        val out = plan(SavedTabs(1, front = a, tabs = listOf(tab(a, "/app/gone", usedAt = 9), tab(b))))
 
         assertEquals(listOf(a), out.dropped.map { it.sessionId })
         assertEquals(b, out.start!!.sessionId)
@@ -149,7 +173,7 @@ class SavedTabsTest {
     @Test
     fun `a directory outside the app without the grant is parked unexamined`() {
         val out = plan(
-            SavedTabs(1, front = a, tabs = listOf(tab(a, "/storage/emulated/0/unseen"), tab(b))),
+            SavedTabs(1, front = a, tabs = listOf(tab(a, "/storage/emulated/0/unseen", usedAt = 9), tab(b, usedAt = 5))),
             allFiles = false,
             exists = setOf("/app/files"),
         )
@@ -157,6 +181,18 @@ class SavedTabsTest {
         assertEquals(listOf(a), out.dormant.map { it.sessionId })
         assertEquals(emptyList<SavedTab>(), out.dropped)
         assertEquals(b, out.start!!.sessionId)
+        assertEquals(a, out.awaitingGrant!!.sessionId)
+    }
+
+    @Test
+    fun `a tab without the grant used before the one that starts waits for nothing`() {
+        val out = plan(
+            SavedTabs(1, front = b, tabs = listOf(tab(a, "/storage/emulated/0/unseen", usedAt = 3), tab(b, usedAt = 5))),
+            allFiles = false,
+        )
+
+        assertEquals(b, out.start!!.sessionId)
+        assertNull(out.awaitingGrant)
     }
 
     @Test
@@ -173,16 +209,16 @@ class SavedTabsTest {
 
     @Test
     fun `a conversation still live in an earlier agent is parked`() {
-        val out = plan(SavedTabs(1, front = a, tabs = listOf(tab(a), tab(b))), live = setOf(a))
+        val out = plan(SavedTabs(1, front = a, tabs = listOf(tab(a, usedAt = 9), tab(b))), live = setOf(a))
 
         assertEquals(b, out.start!!.sessionId)
         assertEquals(listOf(a), out.dormant.map { it.sessionId })
     }
 
     @Test
-    fun `a front that cannot start hands the front to the most recent`() {
+    fun `among tabs never used the transcript that moved last starts`() {
         val out = plan(
-            SavedTabs(1, front = a, tabs = listOf(tab(a), tab(b), tab(c))),
+            SavedTabs(1, front = a, tabs = listOf(tab(a, usedAt = 9), tab(b), tab(c))),
             live = setOf(a),
             recency = mapOf(b to 10, c to 20),
         )

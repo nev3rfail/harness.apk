@@ -135,26 +135,34 @@ class MainActivity : ComponentActivity() {
      */
     private var pendingOpen: OpenRequest? = null
 
-    /** A request waiting for the storage permission, run again when it is granted. */
-    @Volatile
+    /**
+     * A request waiting for the storage permission, run again when it is
+     * granted. Set and read on the main thread; non-null while the dialog is up.
+     */
     private var awaitingGrant: OpenRequest.Open? = null
+
+    /** Whether the request waiting is a restore's, which never opens the settings. */
+    private var awaitingFromRestore = false
 
     /**
      * The storage permission dialog a held request asks through.
      *
-     * The platform is asked again rather than the result being read, and a
-     * permission refused for good sends the operator to the app's settings, as
-     * the drawer's folder picker does.
+     * The platform is asked again rather than the result being read. An empty
+     * answer is a dialog nobody answered, and does nothing. A permission refused
+     * for good sends the operator to the app's settings, as the drawer's folder
+     * picker does, unless the request was a restore's: a start is not the
+     * operator asking.
      */
     private val storageGrant = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
-    ) { _ ->
+    ) { answer ->
         val waiting = awaitingGrant ?: return@registerForActivityResult
         awaitingGrant = null
         val holder = tabs ?: return@registerForActivityResult
         when {
             holdsStorage(this) -> lifecycleScope.launch(Dispatchers.IO) { open(holder, waiting) }
-            !asksAgain(this) ->
+            answer.isEmpty() -> Unit
+            !awaitingFromRestore && !asksAgain(this) ->
                 if (runCatching { startActivity(appSettings(this)) }.isFailure) toast(NO_STORAGE)
             else -> toast(NO_STORAGE)
         }
@@ -372,6 +380,10 @@ class MainActivity : ComponentActivity() {
      */
     private fun bringBack(tabs: AgentTabs, home: File, request: OpenRequest?) {
         val saved = readSaved(File(noBackupFilesDir, TABS_FILE))
+        // The agent of the tab used last may belong to the screen before this
+        // one and still be exiting: a reopen can come before it is gone, or
+        // before that screen's end.
+        saved?.front?.let { tabs.awaitLeftovers(setOf(it)) }
         val live = Roster.readNow().mapTo(HashSet()) { it.sessionId }
         val ownData = bothSpellings(this, dataDir)
         fun plan(allDormant: Boolean) = saved?.let {
@@ -391,16 +403,17 @@ class MainActivity : ComponentActivity() {
             is OpenRequest.Open -> {
                 plan(allDormant = true)?.let(tabs::restore)
                 if (open(tabs, request)) return
-                val front = plan(allDormant = false)?.start
-                if (front != null && tabs.openDormant(front.sessionId) != null) return
+                if (tabs.startFirst(plan(allDormant = false)?.startable.orEmpty())) return
                 tabs.openDefault()
                 return
             }
             null -> Unit
         }
         val plan = plan(allDormant = false)
-        if (plan != null && tabs.restore(plan)) return
-        tabs.openDefault()
+        if (plan == null || !tabs.restore(plan)) tabs.openDefault()
+        // The tab used last, held back by nothing but the storage permission:
+        // asked for now, and opened on a grant.
+        plan?.awaitingGrant?.let { awaitGrant(OpenRequest.Open(it.directory, it.sessionId), fromRestore = true) }
     }
 
     /**
@@ -439,11 +452,19 @@ class MainActivity : ComponentActivity() {
         return tabs.start(directory, directory.name, trusted = false) != null
     }
 
-    /** Holds [request] until the storage permission is granted, and asks for it. */
-    private fun awaitGrant(request: OpenRequest.Open): Boolean {
+    /**
+     * Holds [request] until the storage permission is granted, and asks for it.
+     *
+     * A request arriving while the dialog is up replaces the one held and asks
+     * nothing: a second launch would end the dialog on screen with no answer.
+     */
+    private fun awaitGrant(request: OpenRequest.Open, fromRestore: Boolean = false): Boolean {
         // Held on the main thread, where the dialog's answer arrives.
         runOnUiThread {
+            val asking = awaitingGrant != null
             awaitingGrant = request
+            awaitingFromRestore = fromRestore
+            if (asking) return@runOnUiThread
             if (runCatching { storageGrant.launch(STORAGE) }.isFailure) {
                 awaitingGrant = null
                 toast(NO_STORAGE)
@@ -477,6 +498,8 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         showing()?.onResumeView()
+        // Coming back to a chat answers its ask, as switching to it does.
+        tabs?.let { AgentService.clearAsk(this, it.activeKey.value) }
         if (Work.count().isNotEmpty()) AgentService.request(this)
     }
 
@@ -498,8 +521,6 @@ class MainActivity : ComponentActivity() {
                 setIntent(intent)
                 intent.getStringExtra(AgentService.EXTRA_SESSION)?.let { tabs?.show(it) }
             }
-        // Coming back to a chat answers its ask, as switching to it does.
-        tabs?.let { AgentService.clearAsk(this, it.activeKey.value) }
             is OpenRequest.Refused -> toast(request.reason)
             is OpenRequest.Open -> {
                 val holder = tabs
@@ -796,7 +817,7 @@ private fun HarnessScreen(
     var awaitingStorage by remember { mutableStateOf<(() -> Unit)?>(null) }
     val storagePermission = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
-    ) { _ ->
+    ) { answer ->
         // A screen recreated while the dialog was up holds nothing, and the
         // folder picker is what it was most likely on its way to.
         val next = awaitingStorage ?: openFolder
@@ -804,9 +825,11 @@ private fun HarnessScreen(
         // The platform is asked again rather than the result being read. A
         // request the operator never answered -- a back press, a system dialog
         // taking the screen -- arrives as an empty answer, and an empty answer
-        // is one every permission in it passes.
+        // is one every permission in it passes; it does nothing.
         when {
             holdsStorage(context) -> next()
+
+            answer.isEmpty() -> Unit
 
             // Refused twice is refused for good: the platform stops drawing the
             // dialog, so a control that only asks again is one that does
