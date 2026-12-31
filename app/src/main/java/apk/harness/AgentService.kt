@@ -59,7 +59,7 @@ import kotlinx.coroutines.launch
  * that is going.
  *
  * A tab's notification carries its pauses: one once the tab is idle, one at
- * once, and a resume (spec/117). A paused tab, and an agent waiting on the
+ * once, and a resume. A paused tab, and an agent waiting on the
  * operator, keep the service in the foreground without the wake lock: either
  * left to a cached app is the first thing killed under memory pressure.
  */

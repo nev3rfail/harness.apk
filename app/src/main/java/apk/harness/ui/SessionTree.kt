@@ -386,8 +386,8 @@ private fun ChatEntry(
         if (agent == null) {
             Spacer(modifier = Modifier.width(DotSize))
         } else if (paused) {
-            // Stopped from the notification until resumed: steady, and in no
-            // colour a state the agent reports takes.
+            // Stopped from the notification until resumed: steady, in a
+            // colour no reported state uses.
             Dot(colour = PausedGrey, alpha = DotFull)
         } else when (agent.status) {
             // Alive with nothing in hand, which is a thing at rest.

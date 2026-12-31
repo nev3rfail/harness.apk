@@ -44,6 +44,8 @@ class PauseTest {
         process(proc, 23, pgrp = 396, session = 396, ppid = 21)
         // A process with no terminal, in the app's own group.
         process(proc, 30, pgrp = 396, session = 396)
+        // An agent the tab's shell started, as a job of its own.
+        process(proc, 40, pgrp = 40, session = 10, ppid = 10)
         return Pauses(ProcTable(proc)) { group, stop -> sent += group to stop }
     }
 
@@ -66,6 +68,7 @@ class PauseTest {
         val pauses = pauses()
 
         assertFalse(pauses.now(tab, listOf(record(30))))
+        assertFalse(pauses.now(tab, listOf(record(40))))
         assertEquals(emptyList<Pair<Int, Boolean>>(), sent)
         assertEquals(emptyMap<String, Pause>(), pauses.state.value)
     }
@@ -105,13 +108,13 @@ class PauseTest {
     }
 
     @Test
-    fun `a closed tab is continued and forgotten, a dead agent only forgotten`() {
+    fun `a closed tab, or one whose agent no record names, is continued and forgotten`() {
         val pauses = pauses()
         pauses.now(tab, listOf(record(20)))
 
         sent.clear()
         pauses.settle(listOf(tab), working = emptySet(), roster = emptyList())
-        assertEquals(emptyList<Pair<Int, Boolean>>(), sent)
+        assertEquals(setOf(10 to false, 21 to false), sent.toSet())
         assertEquals(emptyMap<String, Pause>(), pauses.state.value)
 
         pauses.now(tab, listOf(record(20)))

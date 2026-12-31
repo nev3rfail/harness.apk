@@ -80,7 +80,8 @@ real=$PREFIX/bin/dpkg.real
 [ -x "$real" ] || real=$PREFIX/bin/dpkg
 
 # A failure names the archive, so an install that stops says which package
-# stopped it. Called in a subshell, so the caller exits too.
+# stopped it. Exits the shell it runs in; a caller of a substitution that
+# fails exits too.
 fail() {
   echo "repack-deb: cannot rebuild $1" >&2
   exit 1

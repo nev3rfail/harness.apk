@@ -18,9 +18,12 @@ sealed interface Pause {
  * table [proc]: each agent's own group, and every group led by a process the
  * agent started.
  *
- * An agent's own group is taken only when the agent is inside the tab's
- * terminal session. A process started without a terminal is in the app's own
- * group, and a signal to that group reaches the app and everything else in it.
+ * An agent's own group is taken only when it is the group of the tab's
+ * terminal leader, the launcher's. A process started without a terminal is in
+ * the app's own group, and a signal to that group reaches the app and
+ * everything else in it; an agent the tab's interactive shell started is a job
+ * of that shell, which takes the terminal back from a stopped job and leaves it
+ * in the background once continued. Such an agent has no groups.
  * The agent's tools are not in its group -- Claude Code starts each Bash
  * command in a session of its own -- so a group is also taken when its leader
  * descends from the agent, and never otherwise.
@@ -29,7 +32,7 @@ fun agentGroups(tab: TabIdentity, roster: List<RunningSession>, proc: ProcTable)
     val leader = tab.leader ?: return emptySet()
     val agents = roster
         .filter { it.tag == tab.tag }
-        .mapNotNull { record -> proc.stat(record.pid)?.takeIf { it.session == leader }?.let { record.pid to it } }
+        .mapNotNull { record -> proc.stat(record.pid)?.takeIf { it.session == leader && it.pgrp == leader }?.let { record.pid to it } }
     if (agents.isEmpty()) return emptySet()
 
     val table = proc.pids().mapNotNull { pid -> proc.stat(pid)?.let { pid to it } }
@@ -84,9 +87,9 @@ class Pauses(private val proc: ProcTable, private val signal: (group: Int, stop:
     /**
      * Acts on a count: [tabs] are the tabs there are, [working] their tags that
      * work. A pending tab that is not working is stopped, or forgotten when it
-     * has no agent. A tab that is gone is continued and forgotten, so the
-     * hang-up its close sends is acted on; a stopped tab with no live agent is
-     * forgotten.
+     * has no agent to stop. A tab that is gone, or a stopped tab no record names, is
+     * continued and forgotten: the hang-up a close sends is acted on, and a
+     * launcher whose agent died while stopped reaps it and goes on.
      */
     @Synchronized
     fun settle(tabs: List<TabIdentity>, working: Set<String>, roster: List<RunningSession>) {
@@ -95,10 +98,9 @@ class Pauses(private val proc: ProcTable, private val signal: (group: Int, stop:
             val tab = byTag[tag]
             when {
                 tab == null -> resume(tag)
+                roster.none { it.tag == tag } -> resume(tag)
                 pause is Pause.WhenIdle && tag !in working ->
                     if (!now(tab, roster)) _state.value = _state.value - tag
-                pause is Pause.Stopped && roster.none { it.tag == tag } ->
-                    _state.value = _state.value - tag
             }
         }
     }

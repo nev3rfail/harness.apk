@@ -78,7 +78,7 @@ unset harness_headless HARNESS_HEADLESS_SCRIPT
 # script its own defaults.
 "$HARNESS_HOME/${HARNESS_AGENT_SCRIPT:-agent.sh}" $HARNESS_AGENT_ARGS
 
-# A status above 128 is a signal. Android ends a child process with signal 9
+# A status above 128 is how the shell reports a signal. Android ends a child process with signal 9
 # when it trims phantom processes or reclaims memory, which the tab would
 # otherwise show only as a shell where the agent was.
 harness_status=$?
