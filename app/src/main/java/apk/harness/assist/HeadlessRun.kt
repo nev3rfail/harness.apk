@@ -1,5 +1,6 @@
 package apk.harness.assist
 
+import android.system.Os
 import android.util.Log
 import apk.harness.Roster
 import apk.harness.agents.AgentBackend
@@ -133,6 +134,9 @@ class HeadlessRun(
         val errors = Assistant.runs.launch { drainErrors(started) }
         Assistant.runs.launch {
             val code = runInterruptible { started.waitFor() }
+            // What the agent started goes with it; that also closes the pipes
+            // a descendant holds.
+            if (process === started) signalGroup(android.os.Process.SIGNAL_KILL)
             // A descendant still holding the pipes keeps a read blocked past the
             // exit; closing them ends it.
             if (withTimeoutOrNull(READ_WAIT) { reader.join(); errors.join() } == null) {
@@ -246,10 +250,12 @@ class HeadlessRun(
             // destroy() closes stdin too, so it runs on a coroutine of its own as well.
             StopAction.Terminate -> {
                 signalChildren(SIGTERM)
+                signalGroup(SIGTERM)
                 Assistant.runs.launch { process?.destroy() }
             }
             StopAction.Kill -> {
                 signalChildren(android.os.Process.SIGNAL_KILL)
+                signalGroup(android.os.Process.SIGNAL_KILL)
                 killSurvivors()
                 Assistant.runs.launch { process?.let(::kill) }
             }
@@ -295,6 +301,18 @@ class HeadlessRun(
         val named = pid.takeIf { process === target }
         if (named != null && target.alive) android.os.Process.sendSignal(named, android.os.Process.SIGNAL_KILL)
         else target.destroy()
+    }
+
+    /**
+     * [signal] to the process group the started process leads (`setsid` in
+     * the launch), which holds every process the agent started that has not
+     * made a group of its own, reparented or not. The group outlives its
+     * leader while any member lives, so its id is not reused meanwhile. With
+     * no such group the signal finds nothing.
+     */
+    private fun signalGroup(signal: Int) {
+        val leader = pid ?: return
+        runCatching { Os.kill(-leader, signal) }
     }
 
     /** Every descendant of the started process while it is alive, pid to start time. */
