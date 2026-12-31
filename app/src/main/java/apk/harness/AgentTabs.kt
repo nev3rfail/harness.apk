@@ -144,9 +144,23 @@ class AgentTabs(
     // is counted once, when it starts.
     private val busy = HashMap<Long, Boolean>()
 
-    /** Whether the screen is in front, which a turn starting counts as use only while it is. */
+    // Whether the screen is in front, and when it last left the front, on the
+    // clock that does not step.
     @Volatile
-    var inFront: Boolean = false
+    private var inFront = false
+
+    @Volatile
+    private var leftFrontAt = Long.MIN_VALUE
+
+    /**
+     * Says whether the screen is in front. A turn starting in the tab on screen
+     * counts as use while it is, and for [SENT_SLACK_MS] after it leaves: a
+     * prompt sent just before home is pressed turns busy a moment later.
+     */
+    fun screenInFront(front: Boolean) {
+        if (inFront && !front) leftFrontAt = now()
+        inFront = front
+    }
 
     // The conversations whose agent is being started, held from the check that
     // no tab has them until the tab is added.
@@ -520,7 +534,8 @@ class AgentTabs(
                 val working = agent?.status == BUSY
                 val started = working && busy[tab.key] != true
                 busy[tab.key] = working
-                val used = started && inFront && tab.key == _activeKey.value
+                val front = inFront || time - leftFrontAt < SENT_SLACK_MS
+                val used = started && front && tab.key == _activeKey.value
                 val sessionId = outcome.state.sessionId
                 if (sessionId == tab.sessionId && !used) return@map tab
                 changed = true
@@ -730,6 +745,9 @@ class AgentTabs(
 
         /** How long a conversation held by an agent on its way out is waited for. */
         const val LEFTOVER_WAIT_MS = 5_000L
+
+        /** How long after the screen leaves the front a turn starting still counts as use. */
+        const val SENT_SLACK_MS = 5_000L
 
         /** How often the roster is read while waiting for one. */
         const val LEFTOVER_POLL_MS = 100L

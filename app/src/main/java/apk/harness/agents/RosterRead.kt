@@ -40,6 +40,8 @@ fun readRoster(
     return entries.mapNotNull { entry ->
         if (!isSessionId(entry.sessionId)) return@mapNotNull null
         val stat = proc.stat(entry.pid) ?: return@mapNotNull null
+        // A process that has exited and waits to be reaped runs nothing.
+        if (stat.state == 'Z' || stat.state == 'X') return@mapNotNull null
         if (entry.claimedStart != null && entry.claimedStart != stat.procStart.toString()) {
             return@mapNotNull null
         }

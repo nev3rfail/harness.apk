@@ -156,10 +156,10 @@ class MainActivity : ComponentActivity() {
      *
      * The platform is asked again rather than the result being read. An empty
      * answer is a dialog nobody answered: it asks again when a newer request
-     * ended it, and otherwise does nothing. A permission refused
+     * ended it, and otherwise does nothing. A refusal of a restore's request
+     * says nothing: a start is not the operator asking. A permission refused
      * for good sends the operator to the app's settings, as the drawer's folder
-     * picker does, unless the request was a restore's: a start is not the
-     * operator asking.
+     * picker does.
      */
     private val storageGrant = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
@@ -171,8 +171,7 @@ class MainActivity : ComponentActivity() {
         when {
             holdsStorage(this) -> lifecycleScope.launch(Dispatchers.IO) { open(holder, waiting) }
             answer.isEmpty() -> if (replaced) awaitGrant(waiting, awaitingFromRestore)
-            // A start is not the operator asking: a refusal leaves the tab
-            // dormant and says nothing, every start after it included.
+            // The tab stays dormant, and each start's refusal says nothing.
             awaitingFromRestore -> Unit
             !asksAgain(this) ->
                 if (runCatching { startActivity(appSettings(this)) }.isFailure) toast(NO_STORAGE)
@@ -359,7 +358,7 @@ class MainActivity : ComponentActivity() {
         refuse = { message -> runOnUiThread { toast(message) } },
     ).also {
         tabs = it
-        it.inFront = lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+        it.screenInFront(lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
         val request = pendingOpen.also { pendingOpen = null }
         // Starting an agent binds a socket, stages the home and reads the
         // history, none of which belongs on the thread the screen is drawn on.
@@ -426,8 +425,9 @@ class MainActivity : ComponentActivity() {
         val plan = plan(allDormant = false)
         if (plan == null || !tabs.restore(plan)) tabs.openDefault()
         // The tab used last, held back by nothing but the storage permission:
-        // asked for now, and opened on a grant. A request arriving while that
-        // dialog is up takes its place, and a grant opens the request.
+        // asked for now, and opened on a grant. A request from another app
+        // arriving while that dialog is up takes its place: one needing the
+        // grant is what a grant opens, and one opened at once drops it.
         plan?.awaitingGrant?.let { awaitGrant(OpenRequest.Open(it.directory, it.sessionId), fromRestore = true) }
     }
 
@@ -454,6 +454,9 @@ class MainActivity : ComponentActivity() {
             runOnUiThread { toast("${request.directory} is not a directory.") }
             return false
         }
+        // A restore's tab waiting on the grant would take the screen from this
+        // one when the grant arrives.
+        runOnUiThread { if (awaitingFromRestore) awaitingGrant = null }
 
         val session = request.session
         if (session != null) {
@@ -506,7 +509,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onPause() {
         super.onPause()
-        tabs?.inFront = false
+        tabs?.screenInFront(false)
         showing()?.onPauseView()
         // The last moment the app is visible, and so the last one a start is
         // allowed in. A prompt sent and the phone pocketed turns busy a moment
@@ -520,7 +523,7 @@ class MainActivity : ComponentActivity() {
         showing()?.onResumeView()
         // Coming back to a chat answers its ask, as switching to it does.
         tabs?.let {
-            it.inFront = true
+            it.screenInFront(true)
             AgentService.clearAsk(this, it.activeKey.value)
         }
         if (Work.count().isNotEmpty()) AgentService.request(this)

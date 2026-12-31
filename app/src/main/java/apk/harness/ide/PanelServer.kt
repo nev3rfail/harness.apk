@@ -69,6 +69,12 @@ class PanelServer(
     val port: Int get() = socket?.localPort ?: 0
 
     fun start() {
+        // Files of a process that has gone name tokens no server holds; a
+        // server of this process starts only after the sweep.
+        synchronized(Companion) {
+            if (!swept) File(workspace, PANEL_DIRECTORY).listFiles()?.forEach { it.delete() }
+            swept = true
+        }
         val listening = ServerSocket(0, BACKLOG, InetAddress.getByName(IPV4_LOOPBACK))
         socket = listening
         writeConfig(listening.localPort)
@@ -244,6 +250,9 @@ class PanelServer(
     }
 
     private companion object {
+        /** Whether this process has cleared the panel directory. */
+        var swept = false
+
         const val TAG = "PanelServer"
         const val SERVER_NAME = "harness"
         const val CONFIG_NAME = ".mcp.json"
