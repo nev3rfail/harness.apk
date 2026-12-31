@@ -73,7 +73,7 @@ fun copyAssets(
  * A device holding one of these holds no edit of the operator's.
  */
 val SHIPPED_AGENT_SCRIPTS = setOf(
-    // These ran the loader with the binary as its program and the updater
+    // These run the loader with the binary as its program and the updater
     // switched off.
     "259881bffb8a2cea11d0a8bf7d17c29afd27ed7e14ac63bb1648decf90ad91ee",
     "badb454be2e45cb41d5eb537699ce1f2fe0c9c155f0c6442caac9b966e451377",
@@ -82,6 +82,10 @@ val SHIPPED_AGENT_SCRIPTS = setOf(
     // These run ~/agents/claude.sh.
     "b96936cf72fc6701aaa3538e826c7a6e09c9189e37ed5b69ae0189c5cf7039c1",
     "d9487ea89f785d26813428622b8cea038095427f94d8d183f72c16d988c16a45",
+    // These source ~/agents/claude.profile.
+    "a19e0f5fbd3f6efa1578835d9fd9b6d30b4c1fbd498f192a6bab1193b69acedd",
+    "8e3677ab08f64fb15a8a6f21cbd59b235df290c19565290602c859a7c86a9b5f",
+    "d21b23e66d5986bd5e8e86ce0b164c13ac87ce02f437a549afa7dc860aee304e",
 )
 
 /**
@@ -101,21 +105,61 @@ fun stageOperatorScript(name: String, shipped: Set<String>, open: (String) -> In
     val current = open(name).use { it.readBytes() }
     val replace = !script.isFile ||
         (sha256(script) in shipped && !script.readBytes().contentEquals(current))
-    if (replace) {
-        val partial = File.createTempFile(name, ".tmp", into)
-        try {
-            partial.writeBytes(current)
-            // A rename replaces the target on Android; a filesystem that
-            // refuses that gets the target deleted first.
-            if (!partial.renameTo(script)) {
-                script.delete()
-                check(partial.renameTo(script)) { "could not rename ${partial.name}" }
-            }
-        } finally {
-            partial.delete()
-        }
-    }
+    if (replace) replaceFile(script, current)
     script.setExecutable(true, true)
+}
+
+/**
+ * Makes [line] the first line of [file], making the file when it is absent:
+ * a copy of [line] further down moves up, and every other byte stays as it is,
+ * after it. First, because a file may return early for a shell that is not
+ * interactive, and an alias it defines would be expanded in what [line]
+ * sources. A leading byte-order mark is dropped, as it would sit in front of
+ * [line]. The file is replaced by a rename, so it is never left half-written,
+ * and a symlinked file is replaced at the file it names.
+ */
+fun ensureLine(file: File, line: String) {
+    // ISO-8859-1 maps every byte to one char and back, so bytes that are not
+    // text survive the round trip.
+    val text = if (file.isFile) String(file.readBytes(), Charsets.ISO_8859_1) else ""
+    val lines = text.removePrefix(BYTE_ORDER_MARK).split("\n")
+    if (lines.first().removeSuffix("\r") == line) return
+    val rest = lines.filterNot { it.removeSuffix("\r") == line }.joinToString("\n")
+    replaceFile(file.canonicalFile, "$line\n$rest".toByteArray(Charsets.ISO_8859_1))
+}
+
+/** UTF-8's byte-order mark, as its three bytes read one char each. */
+private const val BYTE_ORDER_MARK = "ï»¿"
+
+/**
+ * Makes [legacy], when it is there, a script that execs `~/bin/claude`, so a
+ * caller that runs it by path reaches the same start. A file rather than a
+ * symlink: a build that ships `agents/claude.sh` writes its copy over [legacy]
+ * on install, and through a symlink that copy would land in `~/bin/claude`. A
+ * dangling symlink counts as there, and the rename replaces the link itself.
+ */
+fun retireLauncher(legacy: File) {
+    if (legacy.parentFile?.list()?.contains(legacy.name) != true) return
+    replaceFile(legacy, "#!/system/bin/sh\nexec \"\$HOME/bin/claude\" \"\$@\"\n".toByteArray())
+    legacy.setExecutable(true, true)
+}
+
+/**
+ * Writes [bytes] beside [target] and renames them over it, so a reader sees
+ * the old file or the new one and never a part. A rename replaces the target
+ * on Android; a filesystem that refuses that gets the target deleted first.
+ */
+fun replaceFile(target: File, bytes: ByteArray) {
+    val partial = File.createTempFile(target.name, ".tmp", target.parentFile)
+    try {
+        partial.writeBytes(bytes)
+        if (!partial.renameTo(target)) {
+            target.delete()
+            check(partial.renameTo(target)) { "could not rename ${partial.name}" }
+        }
+    } finally {
+        partial.delete()
+    }
 }
 
 /**

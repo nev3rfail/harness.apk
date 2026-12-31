@@ -26,16 +26,17 @@
 %%{init: {'flowchart': {'wrappingWidth': 540}}}%%
 flowchart TB
   l["launcher.sh<br/>assembles the platform; no abspath used here and below"]
-  a["agent.sh<br/>yours: picks the agent and its flags"]
-  k["agents/claude.sh<br/>the app's: starts claude from ~/.local/bin, where its own updater keeps it"]
-  s["syscall-shim<br/>unpacked into the native library directory"]
+  a["agent.sh<br/>yours: sources the agent's profile and calls its function"]
+  k["agents/claude.profile<br/>the app's: the shell function claude_exec, which becomes it from ~/.local/bin,<br/>where its own updater keeps it; ~/.bashrc and ~/bin/claude source it too"]
+  s["syscall-shim, x86_64 only<br/>unpacked into the native library directory"]
   ld["ld-musl-&lt;arch&gt;.so.1<br/>run as a program, not named as PT_INTERP"]
   c["claude --ide<br/>launching a pristine claude binary from the upstream"]
 
   l --> a --> k --> s --> ld --> c
+  k -. aarch64 .-> ld
 
   sdk["targetSdk 28 — API 29 and later grant an app<br/>no right to execute its own data directory"]
-  abi["x86_64 — the legacy calls rewritten to their *at forms,<br/>at a ptrace stop the kernel runs ahead of seccomp.<br/>aarch64 — the ABI is already the allowlist, so the shim only execs"]
+  abi["x86_64 — the legacy calls rewritten to their *at forms,<br/>at a ptrace stop the kernel runs ahead of seccomp.<br/>aarch64 — the ABI is already the allowlist, so no shim runs"]
   dns["names — the staged prefix is compiled into the loader, so libc<br/>and the dns module's c-ares both read the staged /etc/resolv.conf"]
 
   abi -.-> s

@@ -123,6 +123,86 @@ class HomePayloadTest {
     }
 
     @Test
+    fun `a missing line makes the file`() {
+        val file = File(folder.newFolder(), ".bashrc")
+
+        ensureLine(file, "the line")
+
+        assertEquals("the line\n", file.readText())
+    }
+
+    @Test
+    fun `a missing line goes ahead of what is there`() {
+        val file = folder.newFile().apply { writeText("case \$- in *i*) ;; *) return;; esac\nalias ll='ls -l'") }
+
+        ensureLine(file, "the line")
+
+        assertEquals("the line\ncase \$- in *i*) ;; *) return;; esac\nalias ll='ls -l'", file.readText())
+    }
+
+    @Test
+    fun `a line further down moves to the top`() {
+        val file = folder.newFile().apply { writeText("first\nthe line\nlast\n") }
+
+        ensureLine(file, "the line")
+
+        assertEquals("the line\nfirst\nlast\n", file.readText())
+    }
+
+    @Test
+    fun `a line already first leaves the file alone`() {
+        val file = folder.newFile().apply { writeText("the line\nlast\n") }
+        file.setLastModified(1_000_000_000_000)
+
+        ensureLine(file, "the line")
+
+        assertEquals("the line\nlast\n", file.readText())
+        assertEquals(1_000_000_000_000, file.lastModified())
+    }
+
+    @Test
+    fun `CRLF lines are matched and kept`() {
+        val file = folder.newFile().apply { writeText("first\r\nthe line\r\n") }
+
+        ensureLine(file, "the line")
+
+        assertEquals("the line\nfirst\r\n", file.readText())
+    }
+
+    @Test
+    fun `bytes that are not text survive and a byte-order mark goes`() {
+        val file = folder.newFile().apply {
+            writeBytes(byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte()) + "PS1='".toByteArray() + byteArrayOf(0xFF.toByte(), 0xE9.toByte()) + "'\n".toByteArray())
+        }
+
+        ensureLine(file, "the line")
+
+        assertArrayEquals(
+            "the line\nPS1='".toByteArray() + byteArrayOf(0xFF.toByte(), 0xE9.toByte()) + "'\n".toByteArray(),
+            file.readBytes(),
+        )
+    }
+
+    @Test
+    fun `a legacy launcher becomes a script that execs bin claude`() {
+        val legacy = File(folder.newFolder(), "agents/claude.sh").apply { parentFile!!.mkdirs(); writeText("old") }
+
+        retireLauncher(legacy)
+
+        assertEquals("#!/system/bin/sh\nexec \"\$HOME/bin/claude\" \"\$@\"\n", legacy.readText())
+        assertTrue(legacy.canExecute())
+    }
+
+    @Test
+    fun `no legacy launcher is made where there was none`() {
+        val legacy = File(folder.newFolder(), "agents/claude.sh")
+
+        retireLauncher(legacy)
+
+        assertFalse(legacy.exists())
+    }
+
+    @Test
     fun `the agent script in the assets is one the app knows it shipped`() {
         // A change to agent.sh adds its hash, so a device holding this copy
         // gets the next one rather than keeping it as an edit.

@@ -1,0 +1,8 @@
+#!/system/bin/sh
+# `claude` for whatever runs it by path rather than through a shell function:
+# `env claude`, a script, another program. It becomes Claude Code, so the pid
+# its caller holds is Claude Code's, the tracer's on x86_64.
+#
+# Do not edit: the app rewrites this file on every install.
+. "$HOME/agents/claude.profile"
+claude_exec "$@"
