@@ -82,7 +82,8 @@ import org.intellij.markdown.ast.getTextInNode
  * [lineStarts] is where each body line of each fence starts in its text, so a
  * piece is cut out of the fence without splitting the whole of it again, and
  * [widest] is each fence's longest line, which every piece of it is laid out as
- * wide as.
+ * wide as. [fenceOrdinal] is each fence's place among the document's fences,
+ * which is what a fence is known by across versions of one document.
  */
 class Prepared(
     val blocks: List<Spanned>,
@@ -91,6 +92,7 @@ class Prepared(
     val pieces: List<Piece>,
     val lineStarts: Map<Int, IntArray>,
     val widest: Map<Int, String>,
+    val fenceOrdinal: Map<Int, Int>,
 )
 
 /** [content] split, its cells promoted, and its fences cut into pieces. */
@@ -109,6 +111,7 @@ fun prepare(content: String): Prepared {
         // monospace font unless tabs or wide glyphs are in play; measure each
         // line if a fence ever scrolls short of its end.
         widest = fences.associate { (index, text) -> index to (text.lineSequence().maxByOrNull { it.length } ?: "") },
+        fenceOrdinal = fences.withIndex().associate { (ordinal, fence) -> fence.first to ordinal },
     )
 }
 
@@ -219,7 +222,13 @@ private fun rememberDrawing(
     // that waiting to draw it would be worse. Fences the document no longer
     // holds are dropped.
     val tokens = remember { mutableStateMapOf<MarkdownBlock.Code, List<Token>>() }
+    val codeStyle = LocalTextStyle.current.merge(CodeStyle)
+    // Each widest line's measured width, dropped once no fence has it as its
+    // widest, so a fence that grows line by line does not leave every length
+    // it passed through behind.
+    val fenceWidths = remember(codeStyle, LocalDensity.current) { mutableMapOf<String, Dp>() }
     LaunchedEffect(prepared) {
+        fenceWidths.keys.retainAll(prepared.widest.values.toSet())
         val fences = prepared.blocks.mapNotNull { it.block as? MarkdownBlock.Code }.toSet()
         tokens.keys.retainAll(fences)
         for (code in fences) {
@@ -230,9 +239,7 @@ private fun rememberDrawing(
     }
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
-    // What a fence's code is drawn in: the local style with the fence's font
-    // over it, which is what the code's own text ends up laid out in.
-    val codeStyle = LocalTextStyle.current.merge(CodeStyle)
+
     return Drawing(
         prepared = prepared,
         selected = selected,
@@ -270,9 +277,13 @@ private fun rememberDrawing(
         // One horizontal scroll per fence, shared by its pieces, and the width
         // each of its pieces lays its code out at, measured the first time a
         // piece of it is drawn.
-        // Kept across a new document for the same reason the tokens are.
+        // Kept across a new version of the document, by the fence's place
+        // among its fences: a message still arriving grows at its end, so the
+        // fences already in it keep their places and their sideways scroll.
         fenceScrolls = remember { mutableMapOf() },
-        fenceWidths = remember(density, codeStyle) { mutableMapOf() },
+        // Measured in what a fence's code is drawn in: the local style with the
+        // fence's font over it.
+        fenceWidths = fenceWidths,
         measurer = measurer,
         density = density,
         codeStyle = codeStyle,
@@ -415,7 +426,7 @@ private class Drawing(
                     with(density) { measurer.measure(widest, codeStyle, softWrap = false).size.width.toDp() }
                 }
             },
-            scroll = fenceScrolls.getOrPut(index) { ScrollState(0) },
+            scroll = fenceScrolls.getOrPut(prepared.fenceOrdinal.getValue(index)) { ScrollState(0) },
             opens = body.first == 0,
             closes = closes,
             modifier = if (closes) Modifier.padding(bottom = gap) else Modifier,

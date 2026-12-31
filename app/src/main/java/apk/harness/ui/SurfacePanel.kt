@@ -32,7 +32,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -474,29 +473,25 @@ private fun Prose(
         onDispose { report(Scroll(state.firstVisibleItemIndex, state.firstVisibleItemScrollOffset)) }
     }
 
-    // Keyed by the document, so what a list remembers per fence (its sideways
-    // scroll) belongs to the document that made it.
-    key(document.path) {
-        LazyMarkdownDocument(
-            prepared = ready,
-            state = state,
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-            selected = selection?.let { it.first..it.last },
-            onPoint = { unit, anchoring ->
-                val next = pointAt(document.path, anchor, selection, unit, anchoring)
-                // A long press is where the anchor is dropped, and a tap that
-                // dropped the selection ended the run of pointing it belonged to.
-                anchor = when {
-                    anchoring -> unit
-                    next == null -> null
-                    else -> anchor
-                }
-                onSelect(next)
-            },
-            openExternal = openExternal,
-        )
-    }
+    LazyMarkdownDocument(
+        prepared = ready,
+        state = state,
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        selected = selection?.let { it.first..it.last },
+        onPoint = { unit, anchoring ->
+            val next = pointAt(document.path, anchor, selection, unit, anchoring)
+            // A long press is where the anchor is dropped, and a tap that
+            // dropped the selection ended the run of pointing it belonged to.
+            anchor = when {
+                anchoring -> unit
+                next == null -> null
+                else -> anchor
+            }
+            onSelect(next)
+        },
+        openExternal = openExternal,
+    )
 }
 
 @Composable
