@@ -178,9 +178,14 @@
             android:taskAffinity=""
             android:theme="@style/Theme.Harness.Ask" />
 
+        <!-- location: get_location reads a fix while a tab works and the app is
+             in the background, which "while using the app" allows only to a
+             foreground service of this type. Below targetSdk 34 the type needs
+             no permission of its own to start. -->
         <service
             android:name=".AgentService"
-            android:exported="false" />
+            android:exported="false"
+            android:foregroundServiceType="location" />
 
         <!-- send_intent: an activity started for a result, in a task of its
              own, that hands the result to the waiting tool call and finishes.

@@ -97,7 +97,9 @@ private suspend fun firstFix(manager: LocationManager, providers: List<String>):
         val listeners = mutableListOf<LocationListenerCompat>()
         fun removeAll() = synchronized(listeners) { listeners.toList() }
             .forEach { LocationManagerCompat.removeUpdates(manager, it) }
-        val request = LocationRequestCompat.Builder(0).build()
+        // High accuracy: at the default, balanced, fused answers from Wi-Fi and
+        // cells alone and never turns GPS on.
+        val request = LocationRequestCompat.Builder(0).setQuality(LocationRequestCompat.QUALITY_HIGH_ACCURACY).build()
         for (provider in providers) {
             val listener = LocationListenerCompat { location ->
                 if (answered.compareAndSet(false, true)) {
