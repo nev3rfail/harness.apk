@@ -195,7 +195,7 @@ class MainActivity : ComponentActivity() {
         // Back never closes the app; home leaves it. Every drawer and panel is a
         // dialog with its own dispatcher, and the IME takes back before the
         // activity does, so this is reached only with nothing open. Registered
-        // first, so any handler the activity's window adds later comes before
+        // first, so any handler added to this dispatcher later comes before
         // it. The terminal is sent nothing: back is navigation, not a key.
         onBackPressedDispatcher.addCallback(this) {}
 
