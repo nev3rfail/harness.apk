@@ -192,8 +192,9 @@
              from targetSdk 24 up. send_intent sends any file the app can read as
              a URI of this provider. The grant on an activity lasts as long as
              what it started; one given to a named broadcast receiver is revoked
-             when the broadcast ends, and one given to a named service lasts
-             until the phone restarts. -->
+             when the call ends (from Android 8; below it, a revoke would take
+             every app's grant on the file, so it lasts), and one given to a
+             named service lasts until the phone restarts. -->
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.files"

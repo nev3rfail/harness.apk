@@ -143,7 +143,7 @@ private fun absolute(path: String, name: String): String =
 /** A `file://` URI throws on its way out of the app from targetSdk 24; a path goes as a content URI instead. */
 private fun notFileUri(uri: String, name: String): String =
     if (uri.trimStart().startsWith("file:", ignoreCase = true)) {
-        refuse("$name is a file:// URI, which Android refuses to send; give the path as data_file, or as a file or file_list extra.")
+        refuse("$name is a file:// URI: Android throws on one in the data or a share's stream, and another app cannot read this app's files by path. Give the path as data_file, or as a file or file_list extra, which go out as content:// URIs with a grant.")
     } else uri
 
 /** Names and integers, or one of either. */
@@ -286,8 +286,8 @@ sealed interface IntentOutcome {
 const val RESULT_OK = -1
 const val RESULT_CANCELED = 0
 
-const val UNSEEN = ". The app was not on screen: from Android 10 a start from the background is dropped " +
-    "unless the app is the phone's assistant, so it may not have opened."
+const val UNSEEN = ". The app was neither on screen nor the phone's assistant, so Android may have dropped " +
+    "the start: it may not have opened."
 
 const val CANCELED_NOTE = "Canceled with nothing returned: the operator backed out, or the app gives no result to this intent."
 

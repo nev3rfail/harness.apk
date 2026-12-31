@@ -194,18 +194,17 @@ class PanelSession(context: Context) :
             // A summon is a request for the screen's text, which the platform
             // delivers with it: the chip starts on, and the request ends as a
             // chip's does, at the text, at the wait, or at the chip turned off.
+            // A chip's request still open is kept with it.
             summoned.screenText = true
-            summoned.request = ContextRequest(text = true, shot = false)
+            val open = summoned.request?.takeIf { it.open } ?: ContextRequest(text = false, shot = false)
             val now = SystemClock.uptimeMillis()
             val applies = parked.filter { parkedApplies(it.summon, summon, it.at, now) }
             (parked - applies.toSet()).forEach { it.file?.delete() }
-            if (applies.isNotEmpty()) {
-                summoned.request = null
-                applies.forEach { it.apply(summoned) }
-            } else {
-                main.removeCallbacks(expire)
-                main.postDelayed(expire, CONTEXT_WAIT)
-            }
+            // Text delivered before the show has answered it already.
+            summoned.request = open.copy(text = applies.isEmpty())
+            applies.forEach { it.apply(summoned) }
+            main.removeCallbacks(expire)
+            main.postDelayed(expire, CONTEXT_WAIT)
         } else parked.forEach { it.file?.delete() }
         visible = true
         registry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
@@ -287,8 +286,15 @@ class PanelSession(context: Context) :
      */
     override fun askContext(text: Boolean, shot: Boolean) {
         val current = state ?: return
-        current.request = ContextRequest(text, shot)
-        val flags = SHOW_WITH_ASSIST or if (shot) SHOW_WITH_SCREENSHOT else 0
+        // What an open request still waits for is kept, so a chip tapped during
+        // the summon's wait does not drop the summon's text.
+        val prior = current.request?.takeIf { it.open }
+        val request = ContextRequest(
+            text = text || (prior != null && prior.text && !prior.gotStructure),
+            shot = shot || (prior != null && prior.shot && !prior.gotScreenshot),
+        )
+        current.request = request
+        val flags = SHOW_WITH_ASSIST or if (request.shot) SHOW_WITH_SCREENSHOT else 0
         content?.visibility = View.INVISIBLE
         // A frame after the panel has gone or been replaced asks nothing, and
         // draws whatever panel is there again.
@@ -367,13 +373,17 @@ class PanelSession(context: Context) :
     }
 
     private fun screenCame(structure: AssistStructure?, content: AssistContent?) {
-        val taken = taken(Delivery.Structure)
-        Log.i(TAG, "assist taken=$taken")
+        // A panel with no open request: the platform delivers a summon's
+        // structure before the show it comes with, so it is parked for that show.
+        val ahead = state?.let { it.request?.open != true } == true
+        val taken = ahead || taken(Delivery.Structure)
+        Log.i(TAG, "assist taken=$taken ahead=$ahead")
         if (!taken) return
         val flat = structure?.let { flattenScreen(screenNodes(it), content?.webUri?.toString()) }
         val text = flat?.takeIf { it.isNotEmpty() }?.let { Attachment.ScreenText(appLabel(context, structure), it) }
         Log.i(TAG, "screen text of ${flat?.length ?: 0} characters")
-        toPanel(null) { it.screenTextCame(text) }
+        if (ahead) early += Parked(summon, SystemClock.uptimeMillis(), null) { it.screenTextCame(text) }
+        else toPanel(null) { it.screenTextCame(text) }
     }
 
     override fun onHandleScreenshot(screenshot: Bitmap?) {

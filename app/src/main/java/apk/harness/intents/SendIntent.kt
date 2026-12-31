@@ -18,6 +18,7 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.OpenableColumns
 import android.view.WindowManager
+import apk.harness.assist.holdsAssistant
 import androidx.core.content.FileProvider
 import androidx.core.content.IntentCompat
 import java.io.File
@@ -35,8 +36,24 @@ import kotlinx.coroutines.withTimeoutOrNull
  * sending in each [Mode]. What a reply holds is read under [replies], one
  * directory per call.
  */
-suspend fun send(context: Context, request: IntentRequest, replies: File): IntentOutcome = try {
-    val built = build(context, request)
+suspend fun send(context: Context, request: IntentRequest, replies: File): IntentOutcome {
+    var created = emptyList<File>()
+    val outcome = try {
+        val built = build(context, request)
+        created = built.created
+        dispatch(context, request, built, replies)
+    } catch (refused: IntentRefusal) {
+        IntentOutcome.Failed(refused.message!!)
+    } catch (bad: IllegalArgumentException) {
+        IntentOutcome.Failed("that intent cannot be built: ${bad.message}")
+    }
+    // A file made for an app to write that nothing wrote goes, unless what took it may still write it.
+    val writing = outcome is IntentOutcome.Started || (outcome is IntentOutcome.Replied && outcome.reply.code == RESULT_OK)
+    if (!writing) created.filter { it.length() == 0L }.forEach { it.delete() }
+    return outcome
+}
+
+private suspend fun dispatch(context: Context, request: IntentRequest, built: Built, replies: File): IntentOutcome = try {
     when (request.mode) {
         Mode.Activity -> startActivity(context, built.intent, request.chooser)
         Mode.ActivityResult -> startForResult(context, built.intent, request, File(replies, UUID.randomUUID().toString()))
@@ -76,17 +93,18 @@ suspend fun send(context: Context, request: IntentRequest, replies: File): Inten
     IntentOutcome.Failed("that intent was not sent: $other")
 }
 
-/** A request as an [Intent], with the content URIs of the files it carries. */
-private class Built(val intent: Intent, val uris: List<Uri>)
+/** A request as an [Intent], with the content URIs of the files it carries and the files made empty for it. */
+private class Built(val intent: Intent, val uris: List<Uri>, val created: List<File>)
 
 private fun build(context: Context, request: IntentRequest): Built {
-    for (path in request.files) {
-        val file = File(path)
-        // With a write grant the file may be one to be written, as a camera's output.
-        if (request.grantWrite && !file.exists() && file.parentFile?.canWrite() == true) {
-            runCatching { file.createNewFile() }
-        }
-        if (!file.isFile || !file.canRead()) throw IntentRefusal("this app cannot read the file $path")
+    // With a write grant a `file` extra may be one to be written, as a camera's
+    // output: one that does not exist yet is made empty once the request has
+    // been read whole. A missing data file or list entry is a mistyped path.
+    val outputs = request.extras.values.filterIsInstance<Extra.FileValue>().map { it.path }.toSet()
+    val toCreate = request.files.distinct().map(::File).filter { file ->
+        if (file.isFile && file.canRead()) return@filter false
+        if (request.grantWrite && file.path in outputs && !file.exists() && file.parentFile?.canWrite() == true) return@filter true
+        throw IntentRefusal("this app cannot read the file ${file.path}")
     }
     val uris = request.files.distinct().associateWith {
         FileProvider.getUriForFile(context, "${context.packageName}.files", File(it))
@@ -131,7 +149,12 @@ private fun build(context: Context, request: IntentRequest): Built {
             Intent.FLAG_GRANT_READ_URI_PERMISSION or if (request.grantWrite) Intent.FLAG_GRANT_WRITE_URI_PERMISSION else 0,
         )
     }
-    return Built(intent, uris.values.toList())
+    val created = toCreate.filter { runCatching { it.createNewFile() }.getOrDefault(false) }
+    if (created.size < toCreate.size) {
+        created.forEach { it.delete() }
+        throw IntentRefusal("this app cannot create ${toCreate.first { it !in created }.path}")
+    }
+    return Built(intent, uris.values.toList(), created)
 }
 
 private fun flag(name: String): Int =
@@ -149,12 +172,9 @@ private fun grantNamed(context: Context, built: Built, request: IntentRequest): 
     val target = request.packageName ?: request.component?.substringBefore('/') ?: return {}
     val mode = Intent.FLAG_GRANT_READ_URI_PERMISSION or if (request.grantWrite) Intent.FLAG_GRANT_WRITE_URI_PERMISSION else 0
     built.uris.forEach { context.grantUriPermission(target, it, mode) }
-    return {
-        built.uris.forEach {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.revokeUriPermission(target, it, mode)
-            else context.revokeUriPermission(it, mode)
-        }
-    }
+    // Below Android 8 a revoke names no package and would take every app's grant on the file.
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return {}
+    return { built.uris.forEach { context.revokeUriPermission(target, it, mode) } }
 }
 
 /** What would take [intent], as its label and package; the system's own picker when several would. */
@@ -169,12 +189,19 @@ private fun startActivity(context: Context, intent: Intent, chooser: Boolean): I
     val what = if (chooser) "the chooser" else resolved(context, intent) ?: return IntentOutcome.NoHandler
     val start = if (chooser) Intent.createChooser(intent, null) else intent
     context.startActivity(start.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-    return IntentOutcome.Started(what, unseen = !onScreen())
+    return IntentOutcome.Started(what, unseen = mayBeDropped(context))
 }
 
-/** Whether the app's process is in the foreground, where its activity starts are not dropped. */
-private fun onScreen(): Boolean = ActivityManager.RunningAppProcessInfo().also { ActivityManager.getMyMemoryState(it) }
-    .importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
+/**
+ * Whether Android may have dropped an activity start: from Android 10, with no
+ * window of the app's visible, unless the app is the assistant, whose bound
+ * service exempts it.
+ */
+private fun mayBeDropped(context: Context): Boolean {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
+    val state = ActivityManager.RunningAppProcessInfo().also { ActivityManager.getMyMemoryState(it) }
+    return state.importance > ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE && !holdsAssistant(context)
+}
 
 /**
  * Starts [ResultActivity], which starts [intent] for a result and hands the
@@ -348,11 +375,19 @@ class ResultActivity : Activity() {
         }
     }
 
+    /** Closed with no result, as by a swipe in Recents: the call answers canceled rather than waiting out its timeout. */
+    override fun onDestroy() {
+        if (isFinishing) waiter?.answer?.complete(IntentOutcome.Replied(IntentReply(RESULT_CANCELED)))
+        super.onDestroy()
+    }
+
     override fun onActivityResult(
 requestCode: Int, resultCode: Int, data: Intent?) {
         val waiter = waiter ?: return finish()
-        // While the reply is read this window is on top and invisible; touches pass through it.
+        // While the reply is read this window is on top and invisible; touches pass through it,
+        // which from Android 12 needs the window fully transparent too.
         window.addFlags(WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE)
+        window.attributes = window.attributes.apply { alpha = 0f }
         // Read before the finish, which ends the grant that came with the result.
         thread {
             val reply = runCatching { replyOf(this, resultCode, data, waiter.directory) }
