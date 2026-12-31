@@ -38,22 +38,6 @@ sealed interface Surface {
      */
     data class Document(val path: String, val markdown: String, val lineOffset: Int?) : Surface
 
-    /**
-     * A handoff waiting on a person.
-     *
-     * The same shape as [Diff]: the tool call stays open until [decision]
-     * completes, and `Surfaces` will not replace it while it is undecided. The
-     * fire it describes reaches out of the sandbox, so the person answers before
-     * it happens rather than reading about it afterwards.
-     *
-     * [app] is what would receive it, resolved before the question was asked,
-     * because "an app" is not something a person can weigh.
-     */
-    data class Handoff(
-        val handoff: apk.harness.intents.Handoff,
-        val app: String,
-        val decision: CompletableDeferred<Boolean> = CompletableDeferred(),
-    ) : Surface
 
     data class Place(
         val label: String,
@@ -182,8 +166,8 @@ class Surfaces {
      * Takes the document off screen and keeps it, with its selection, for the
      * chat that showed it.
      *
-     * Anything that is not a document stays: a diff and a handoff are questions
-     * an agent is blocked on, and hiding one behind a band would strand them.
+     * Anything that is not a document stays: a diff is a question an agent is
+     * blocked on, and hiding one behind a band would strand it.
      *
      * A document nobody owns stays too. The band is drawn from the entry for
      * the chat on screen and no chat holds [NO_CHAT], so parking one there
@@ -222,8 +206,8 @@ class Surfaces {
      * document already behind a band is marked where it stands, which is what a
      * pull down on that band does.
      *
-     * Anything that is not a document stays: a diff and a handoff are questions
-     * an agent is blocked on, and hiding one behind a band would strand them. A
+     * Anything that is not a document stays: a diff is a question an agent is
+     * blocked on, and hiding one behind a band would strand it. A
      * document no chat owns stays too, because no band is drawn for [NO_CHAT]
      * and an entry there could neither be seen nor undone.
      */
@@ -290,17 +274,6 @@ class Surfaces {
         if (_visible.value === diff) clearScreen()
     }
 
-    /**
-     * Answers a handoff, the way [decide] answers a diff.
-     *
-     * [allowed] false is the operator declining, which the waiting tool call
-     * reports as an answer rather than as a failure: it asked, and a person said
-     * no.
-     */
-    fun answer(handoff: Surface.Handoff, allowed: Boolean) {
-        handoff.decision.complete(allowed)
-        if (_visible.value === handoff) clearScreen()
-    }
 
     /**
      * Empties the screen.
@@ -323,23 +296,15 @@ class Surfaces {
     private fun abandon(surface: Surface?) {
         when (surface) {
             is Surface.Diff -> surface.decision.complete(DiffDecision.Rejected)
-            is Surface.Handoff -> surface.decision.complete(false)
             else -> Unit
         }
     }
 
     /**
-     * The answer a tool call is waiting behind this surface for, if there is one.
-     *
-     * A diff and a handoff are the same kind of thing -- a question nobody has
-     * answered yet -- and every rule about holding the screen is about that
-     * rather than about which of the two it is. One place to ask keeps a third
-     * kind of question from having to be added to a list of special cases.
+     * The answer a tool call is waiting behind this surface for, if there is
+     * one: a diff nobody has answered yet. Every rule about holding the screen
+     * asks this.
      */
     private val Surface.pending: CompletableDeferred<*>?
-        get() = when (this) {
-            is Surface.Diff -> decision.takeIf { !it.isCompleted }
-            is Surface.Handoff -> decision.takeIf { !it.isCompleted }
-            else -> null
-        }
+        get() = (this as? Surface.Diff)?.decision?.takeIf { !it.isCompleted }
 }

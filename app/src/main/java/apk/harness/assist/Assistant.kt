@@ -55,14 +55,9 @@ object Assistant {
         return current.micAsked
     }
 
-    /** The context the service keeps disabled while the panel asks for none. */
-    fun disabled(context: Context): Int = settings(context).let { disabledContext(it.screenContext, it.consented) }
-
-    /** Writes [settings] and tells the running service at once. */
     fun save(context: Context, settings: AssistantSettings) {
         runCatching { writeAssistant(File(context.noBackupFilesDir, ASSISTANT_FILE), settings) }
             .onFailure { Log.w(TAG, "the assistant settings were not written", it) }
-        service?.setDisabledShowContext(disabledContext(settings.screenContext, settings.consented))
     }
 
     // Main thread only. The handed-over panel lives here, not in the session

@@ -46,7 +46,7 @@ node $HOME/browsing/browse.mjs <url> [--text | --html | --shot [file.png]] [--wa
   `--shot` writes a full-page PNG (default `shot.png`); no flag prints the title.
 - `--wait <ms>` pauses after load for slow client-rendered pages.
 - A screenshot is a file, not something the terminal shows. Hand it to the
-  operator with `show_document_panel` (embed it) or `open_in_phone_app`.
+  operator with `show_document_panel` (embed it) or `send_intent`.
 
 Chromium does not survive a reboot. The ensure snippet starts it again, and only
 when the port is down.

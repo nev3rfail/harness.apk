@@ -45,7 +45,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import apk.harness.agents.BACKENDS
 import apk.harness.ui.MarkdownDocument
 import kotlinx.coroutines.delay
 
@@ -103,22 +102,7 @@ fun AskPanel(state: PanelState, host: PanelHost) {
                             override fun openUri(uri: String) = state.openLink(host, uri)
                         },
                     ) {
-                        when (val shown = state.disclosure) {
-                            is Disclosing.Screen -> ScreenDisclosure(
-                                provider = BACKENDS.first().provider,
-                                always = false,
-                                onAllow = { state.allow(host) },
-                                onNotNow = { state.disclosure = null },
-                                openPolicy = { url -> state.openLink(host, url) },
-                            )
-                            is Disclosing.Mic -> MicDisclosure(
-                                provider = BACKENDS.first().provider,
-                                otherApps = shown.otherApps,
-                                onContinue = { state.micContinue(host) },
-                                onNotNow = { state.disclosure = null },
-                            )
-                            null -> Body(state, host, Modifier.weight(1f, fill = false), listMax = sheet * LIST_SHARE)
-                        }
+                        Body(state, host, Modifier.weight(1f, fill = false), listMax = sheet * LIST_SHARE)
                     }
                 }
             }
@@ -232,7 +216,7 @@ private fun Body(state: PanelState, host: PanelHost, threadModifier: Modifier, l
         TextButton(onClick = { state.openAppSettings(host) }) { Text(OPEN_SETTINGS) }
     } else if (state.otherAppsMic) Row(verticalAlignment = Alignment.CenterVertically) {
         Text(OTHER_APPS_MIC, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-        TextButton(onClick = { state.disclosure = Disclosing.Mic(otherApps = true) }) { Text(ALLOW_MIC) }
+        TextButton(onClick = { state.allowOtherAppsMic(host) }) { Text(ALLOW_MIC) }
     }
     if (state.escalating) Text(OPENING, modifier = Modifier.padding(vertical = 8.dp))
     else TextButton(onClick = { state.escalate(host) }) { Text(CONTINUE) }

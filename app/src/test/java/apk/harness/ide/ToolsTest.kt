@@ -1,14 +1,9 @@
 package apk.harness.ide
 
-import apk.harness.intents.Action
-import apk.harness.intents.Handoff
-import apk.harness.intents.HandoffOutcome
+import apk.harness.intents.IntentOutcome
+import apk.harness.intents.IntentRequest
 import apk.harness.ui.Rendered
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -25,11 +20,11 @@ class ToolsTest {
         BROKEN_PATH to BROKEN,
     )
 
-    /** Every handoff that reached the fire, so a refused one can be shown not to. */
-    private val fired = mutableListOf<Handoff>()
+    /** Every request that was sent, so a refused one can be shown not to. */
+    private val sent = mutableListOf<IntentRequest>()
 
-    /** What the device would answer with; null is nothing installed that handles it. */
-    private var receiver: String? = "Firefox"
+    /** What the device answers a send with. */
+    private var outcome: IntentOutcome = IntentOutcome.Started("Firefox (org.mozilla.firefox)")
 
     /** Every ask that reached the lambda: the chat it named, and the text it carried. */
     private val asks = mutableListOf<Pair<Long, String>>()
@@ -39,12 +34,10 @@ class ToolsTest {
 
     private val tools = Tools(
         surfaces = surfaces,
-        describeHandoff = { receiver },
-        fireHandoff = { handoff ->
-            fired += handoff
-            receiver?.let { HandoffOutcome.Started(it) } ?: HandoffOutcome.NoHandler
+        sendIntent = { request ->
+            sent += request
+            outcome
         },
-        writable = listOf(WRITABLE),
         readFile = { path -> documents[path] ?: error("no such file: $path") },
         readDocument = { path ->
             Rendered(documents[path] ?: error("no such file: $path"), 0)
@@ -149,61 +142,6 @@ class ToolsTest {
     }
 
     @Test
-    fun `an action outside the seven never reaches the fire`() {
-        val result = call("open_in_phone_app", JSONObject().put("action", "call"))
-
-        assertTrue(result.optBoolean("isError"))
-        assertTrue("dial" in result.text())
-        assertEquals(emptyList<Handoff>(), fired)
-        assertNull(surfaces.visible.value)
-    }
-
-    @Test
-    fun `a fire that reaches past a link waits for the person`() = runBlocking {
-        val asking = async(Dispatchers.Default) {
-            tools.call("open_in_phone_app", launch(), NO_CHAT)
-        }
-        delay(SETTLE)
-
-        // The question is on screen, naming what would receive it, and nothing
-        // has left the app yet.
-        val asked = surfaces.visible.value as Surface.Handoff
-        assertEquals("Firefox", asked.app)
-        assertEquals(emptyList<Handoff>(), fired)
-        assertFalse(asking.isCompleted)
-
-        surfaces.answer(asked, true)
-
-        val result = withTimeout(SOON) { asking.await() }
-        assertEquals(listOf(Handoff(Action.Launch, target = PACKAGE)), fired)
-        assertEquals("Firefox took it", result.text())
-    }
-
-    @Test
-    fun `a declined fire is information rather than an error`() = runBlocking {
-        val asking = async(Dispatchers.Default) {
-            tools.call("open_in_phone_app", launch(), NO_CHAT)
-        }
-        delay(SETTLE)
-
-        surfaces.answer(surfaces.visible.value as Surface.Handoff, false)
-
-        val result = withTimeout(SOON) { asking.await() }
-        assertFalse(result.optBoolean("isError"))
-        assertEquals("The operator declined", result.text())
-        assertEquals(emptyList<Handoff>(), fired)
-    }
-
-    @Test
-    fun `a plain link fires without ever asking`() {
-        val result = call("open_in_phone_app", JSONObject().put("uri", "https://example.test"))
-
-        assertEquals(listOf(Handoff(Action.View, uri = "https://example.test")), fired)
-        assertNull(surfaces.visible.value)
-        assertEquals("Firefox took it", result.text())
-    }
-
-    @Test
     fun `notify_operator takes a message and nothing else`() {
         val definitions = tools.panelDefinitions()
         val declared = (0 until definitions.length())
@@ -275,9 +213,51 @@ class ToolsTest {
         assertEquals(listOf(NO_CHAT to "Ready when you are"), asks)
     }
 
+    @Test
+    fun `send_intent sends what it read, with no surface in front of it`() {
+        val result = call(
+            "send_intent",
+            JSONObject().put("action", "android.intent.action.VIEW").put("data", "https://example.test").put("package", PACKAGE),
+        )
+
+        assertEquals(
+            listOf(IntentRequest(action = "android.intent.action.VIEW", data = "https://example.test", packageName = PACKAGE)),
+            sent,
+        )
+        assertNull(surfaces.visible.value)
+        assertFalse(result.optBoolean("isError"))
+        assertEquals("Started Firefox (org.mozilla.firefox)", result.text())
+    }
+
+    @Test
+    fun `a refused request is never sent`() {
+        val result = call("send_intent", JSONObject().put("mode", "call"))
+
+        assertTrue(result.optBoolean("isError"))
+        assertTrue("activity_result" in result.text())
+        assertEquals(emptyList<IntentRequest>(), sent)
+    }
+
+    @Test
+    fun `a result comes back as JSON`() {
+        outcome = IntentOutcome.Replied(apk.harness.intents.IntentReply(code = -1, data = "content://contacts/1"))
+
+        val result = call("send_intent", JSONObject().put("mode", "activity_result").put("action", "android.intent.action.PICK"))
+
+        val reply = JSONObject(result.text())
+        assertEquals("ok", reply.getString("result"))
+        assertEquals("content://contacts/1", reply.getString("data"))
+    }
+
+    @Test
+    fun `nothing to take it is an error`() {
+        outcome = IntentOutcome.NoHandler
+
+        assertTrue(call("send_intent", JSONObject().put("action", "nothing.handles.this")).optBoolean("isError"))
+    }
+
     private fun message(text: String) = JSONObject().put("message", text)
 
-    private fun launch() = JSONObject().put("action", "launch").put("package", PACKAGE)
 
     private fun names(definitions: org.json.JSONArray): List<String> =
         (0 until definitions.length()).map { definitions.getJSONObject(it).getString("name") }
@@ -287,14 +267,6 @@ class ToolsTest {
         const val BROKEN_PATH = "/broken.md"
         const val PACKAGE = "org.mozilla.firefox"
 
-        /** Stands in for the app's own `filesDir`; no test here names a file under it. */
-        const val WRITABLE = "/data/user/0/apk.harness/files"
-
-        /** Long enough for a coroutine on another thread to reach its wait. */
-        const val SETTLE = 100L
-
-        /** Short enough that a call which should not wait fails rather than hangs. */
-        const val SOON = 2000L
 
         val CLEAN = """
             # Title
