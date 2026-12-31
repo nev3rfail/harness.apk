@@ -79,10 +79,7 @@ import apk.harness.ide.Surfaces
 import apk.harness.ide.Tools
 import apk.harness.ide.label
 import apk.harness.ide.reportFor
-import apk.harness.intents.Action
-import apk.harness.intents.Handoff
-import apk.harness.intents.appFor
-import apk.harness.intents.fire
+import apk.harness.intents.send
 import apk.harness.tabs.ACTION_OPEN
 import apk.harness.tabs.EXTRA_DIRECTORY
 import apk.harness.tabs.EXTRA_SESSION
@@ -224,16 +221,10 @@ class MainActivity : ComponentActivity() {
 
         tools = Tools(
             surfaces = surfaces,
-            // Resolved before the operator is asked, and fired only after. Both
-            // are the activity's because both need a Context; everything that
-            // decides whether either may happen is off in `apk.harness.intents`.
-            describeHandoff = { handoff -> appFor(this, handoff) },
-            fireHandoff = { handoff -> fire(this, handoff) },
-            // The whole of what a handoff may carry out of the app: the two
-            // directories the agent can write, each under both spellings, since
-            // the agent has been taught one of them and Android reports the
-            // other.
-            writable = bothSpellings(this, agent.home) + bothSpellings(this, agent.tmp),
+            // The activity's because sending needs a Context; reading the
+            // request and writing the answer are in `apk.harness.intents`. What
+            // a result brings back is copied under the agent's $TMPDIR.
+            sendIntent = { request -> send(this, request, File(agent.tmp, "send_intent")) },
             // Raw bytes for a diff to line up against the proposed text; a
             // missing or unreadable file throws, which is the "no before text"
             // case a diff needs to detect rather than mask with a placeholder.
@@ -560,12 +551,10 @@ class MainActivity : ComponentActivity() {
      * Follows something already on screen out of the app: a hyperlink in the
      * terminal, a source mark on a card.
      *
-     * No confirmation. The tap is the person acting, on something they can see,
-     * and a `view` on a bare URI is the one fire that needs nobody's permission
-     * anyway.
+     * No confirmation: the tap is the person acting, on something they can see.
      */
     private fun follow(uri: String) {
-        fire(this, Handoff(Action.View, uri = uri))
+        runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(uri)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
     }
 
     /**
@@ -995,9 +984,8 @@ private fun HarnessScreen(
                     // edge, and a stray touch there dropping a held selection is
                     // the worst trade in the panel.
                     //
-                    // A diff and a handoff keep both. Each is a question an
-                    // agent is blocked on, and going away is itself the safe
-                    // answer.
+                    // A diff keeps both. It is a question an agent is blocked
+                    // on, and going away is itself the safe answer.
                     dismissOnBackPress = document == null,
                     dismissOnClickOutside = document == null,
                 ),
@@ -1014,9 +1002,6 @@ private fun HarnessScreen(
                 SurfacePanel(
                     surface = shown,
                     onDecide = { diff, decision -> surfaces.decide(diff, decision) },
-                    // A handoff answers with a boolean rather than a
-                    // DiffDecision, because the fire either happens or does not.
-                    onAnswer = { asked, allowed -> surfaces.answer(asked, allowed) },
                     onDismiss = leave,
                     // Offered only for a document a chat owns: parking is
                     // coming back to it later, and the band that comes back

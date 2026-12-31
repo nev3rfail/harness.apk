@@ -143,7 +143,6 @@ class PanelStateTest {
         assertFalse(PanelState().takeDelivery(Delivery.Screenshot).take)
     }
 
-
     @Test
     fun `a delivery that comes clears what said nothing came`() {
         val state = PanelState()
