@@ -848,6 +848,7 @@ private fun HarnessScreen(
         if (uris.isEmpty()) return@rememberLauncherForActivityResult
         val destination = active?.directory ?: agentHome
         val session = active?.session
+        val target = view
         scope.launch {
             val copied = withContext(Dispatchers.IO) {
                 copyInto(context.contentResolver, uris, destination)
@@ -862,6 +863,7 @@ private fun HarnessScreen(
             // Nothing is sent and nothing is lost, which is why this asks the
             // prompt no questions first.
             session?.write(copied.joinToString(" ", postfix = " ") { "@" + it })
+            target?.resetInput()
         }
     }
 
@@ -945,11 +947,19 @@ private fun HarnessScreen(
                     )
                 }
             }
+            // Each of these changes the terminal's line behind the keyboard's
+            // back, so the keyboard's copy of the line is emptied with it.
             InputToolbar(
-                onKey = { active?.session?.write(it) },
+                onKey = {
+                    active?.session?.write(it)
+                    view?.resetInput()
+                },
                 onPaste = {
                     pasteText().takeIf { text -> text.isNotEmpty() }
-                        ?.let { active?.session?.write(it) }
+                        ?.let {
+                            active?.session?.write(it)
+                            view?.resetInput()
+                        }
                 },
                 onShowKeyboard = { view?.showKeyboard() },
                 onToggleCtrl = {
