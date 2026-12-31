@@ -145,10 +145,18 @@ class MainActivity : ComponentActivity() {
     private var awaitingFromRestore = false
 
     /**
+     * Whether a request arrived while the dialog was up. Bringing the activity
+     * forward for it ends the dialog with an empty answer, which then asks again
+     * for the request held.
+     */
+    private var replacedWhileAsking = false
+
+    /**
      * The storage permission dialog a held request asks through.
      *
      * The platform is asked again rather than the result being read. An empty
-     * answer is a dialog nobody answered, and does nothing. A permission refused
+     * answer is a dialog nobody answered: it asks again when a newer request
+     * ended it, and otherwise does nothing. A permission refused
      * for good sends the operator to the app's settings, as the drawer's folder
      * picker does, unless the request was a restore's: a start is not the
      * operator asking.
@@ -158,10 +166,11 @@ class MainActivity : ComponentActivity() {
     ) { answer ->
         val waiting = awaitingGrant ?: return@registerForActivityResult
         awaitingGrant = null
+        val replaced = replacedWhileAsking.also { replacedWhileAsking = false }
         val holder = tabs ?: return@registerForActivityResult
         when {
             holdsStorage(this) -> lifecycleScope.launch(Dispatchers.IO) { open(holder, waiting) }
-            answer.isEmpty() -> Unit
+            answer.isEmpty() -> if (replaced) awaitGrant(waiting, awaitingFromRestore)
             !awaitingFromRestore && !asksAgain(this) ->
                 if (runCatching { startActivity(appSettings(this)) }.isFailure) toast(NO_STORAGE)
             else -> toast(NO_STORAGE)
@@ -455,8 +464,9 @@ class MainActivity : ComponentActivity() {
     /**
      * Holds [request] until the storage permission is granted, and asks for it.
      *
-     * A request arriving while the dialog is up replaces the one held and asks
-     * nothing: a second launch would end the dialog on screen with no answer.
+     * A request arriving while the dialog is up replaces the one held and
+     * launches nothing: the dialog's answer, or the empty answer of the dialog
+     * its arrival ended, carries it on.
      */
     private fun awaitGrant(request: OpenRequest.Open, fromRestore: Boolean = false): Boolean {
         // Held on the main thread, where the dialog's answer arrives.
@@ -464,7 +474,10 @@ class MainActivity : ComponentActivity() {
             val asking = awaitingGrant != null
             awaitingGrant = request
             awaitingFromRestore = fromRestore
-            if (asking) return@runOnUiThread
+            if (asking) {
+                replacedWhileAsking = true
+                return@runOnUiThread
+            }
             if (runCatching { storageGrant.launch(STORAGE) }.isFailure) {
                 awaitingGrant = null
                 toast(NO_STORAGE)
