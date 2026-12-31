@@ -47,8 +47,11 @@ suspend fun send(context: Context, request: IntentRequest, replies: File): Inten
     } catch (bad: IllegalArgumentException) {
         IntentOutcome.Failed("that intent cannot be built: ${bad.message}")
     }
-    // A file made for an app to write that nothing wrote goes, unless what took it may still write it.
-    val writing = outcome is IntentOutcome.Started || (outcome is IntentOutcome.Replied && outcome.reply.code == RESULT_OK)
+    // A file made empty for an app to write goes again, still empty, when
+    // nothing took the intent or its result was not ok. After a timeout, or a
+    // call cancelled mid-wait, the app may still be writing it, so it stays.
+    val writing = outcome is IntentOutcome.Started || outcome is IntentOutcome.TimedOut ||
+        (outcome is IntentOutcome.Replied && outcome.reply.code == RESULT_OK)
     if (!writing) created.filter { it.length() == 0L }.forEach { it.delete() }
     return outcome
 }
@@ -100,7 +103,7 @@ private fun build(context: Context, request: IntentRequest): Built {
     // With a write grant a `file` extra may be one to be written, as a camera's
     // output: one that does not exist yet is made empty once the request has
     // been read whole. A missing data file or list entry is a mistyped path.
-    val outputs = request.extras.values.filterIsInstance<Extra.FileValue>().map { it.path }.toSet()
+    val outputs = request.extras.values.filterIsInstance<Extra.FileValue>().map { File(it.path).path }.toSet()
     val toCreate = request.files.distinct().map(::File).filter { file ->
         if (file.isFile && file.canRead()) return@filter false
         if (request.grantWrite && file.path in outputs && !file.exists() && file.parentFile?.canWrite() == true) return@filter true
@@ -199,8 +202,11 @@ private fun startActivity(context: Context, intent: Intent, chooser: Boolean): I
  */
 private fun mayBeDropped(context: Context): Boolean {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
-    val state = ActivityManager.RunningAppProcessInfo().also { ActivityManager.getMyMemoryState(it) }
-    return state.importance > ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE && !holdsAssistant(context)
+    // Only these two mean a window is visible; a foreground service alone ranks between them.
+    val importance = ActivityManager.RunningAppProcessInfo().also { ActivityManager.getMyMemoryState(it) }.importance
+    val visible = importance == ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND ||
+        importance == ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE
+    return !visible && !holdsAssistant(context)
 }
 
 /**
@@ -375,18 +381,29 @@ class ResultActivity : Activity() {
         }
     }
 
-    /** Closed with no result, as by a swipe in Recents: the call answers canceled rather than waiting out its timeout. */
+    /** Set once a result came: the reply is being read, and this activity ends only when it is. */
+    private var replying = false
+
+    /**
+     * Closed with no result, as by a swipe in Recents: the call answers canceled
+     * rather than waiting out its timeout. A reply being read answers itself.
+     */
     override fun onDestroy() {
-        if (isFinishing) waiter?.answer?.complete(IntentOutcome.Replied(IntentReply(RESULT_CANCELED)))
+        if (isFinishing && !replying) waiter?.answer?.complete(IntentOutcome.Replied(IntentReply(RESULT_CANCELED)))
         super.onDestroy()
     }
 
-    override fun onActivityResult(
-requestCode: Int, resultCode: Int, data: Intent?) {
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        if (!replying) @Suppress("DEPRECATION") super.onBackPressed()
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         val waiter = waiter ?: return finish()
-        // While the reply is read this window is on top and invisible; touches pass through it,
-        // which from Android 12 needs the window fully transparent too.
-        window.addFlags(WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE)
+        replying = true
+        // While the reply is read this window is on top and invisible; touches and
+        // keys pass through it, which from Android 12 needs it fully transparent too.
+        window.addFlags(WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
         window.attributes = window.attributes.apply { alpha = 0f }
         // Read before the finish, which ends the grant that came with the result.
         thread {

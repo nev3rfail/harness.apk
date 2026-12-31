@@ -125,7 +125,7 @@ class Tools(
                 "copied to a file under \$TMPDIR/send_intent and its rows queried. Files are " +
                 "any absolute path this app can read; they go out as content:// URIs with a " +
                 "read grant (to a broadcast or service only when package or component names " +
-                "it; a broadcast's grant ends with the call, a service's lasts until the phone " +
+                "it; from Android 8 a broadcast's grant ends with the call, a service's lasts until the phone " +
                 "restarts). Nothing is shown to " +
                 "the operator first. Android 10 and later may drop an activity started while " +
                 "this app is neither on screen nor the phone's assistant; an activity-mode " +
@@ -168,7 +168,8 @@ class Tools(
                 .put("grant_write", JSONObject().put("type", "boolean").put("description",
                     "Grant write as well as read on the files, as for a camera's EXTRA_OUTPUT; " +
                         "a file extra that does not exist yet is created empty when its directory " +
-                        "is writable, and deleted again if the app took nothing and it is still empty."))
+                        "is writable, and deleted again, still empty, when nothing took the intent or " +
+                        "its result was not ok (kept after a timeout, when the app may still write it)."))
                 .put("timeout_seconds", number(
                     "How long activity_result and broadcast wait, 1 to 3600; default 120."
                 )),
