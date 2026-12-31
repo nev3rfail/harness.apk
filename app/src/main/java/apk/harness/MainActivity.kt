@@ -17,6 +17,7 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.addCallback
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -190,6 +191,13 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        // Back never closes the app; home leaves it. Every drawer and panel is a
+        // dialog with its own dispatcher, and the IME takes back before the
+        // activity does, so this is reached only with nothing open. Registered
+        // first, so any handler added to this dispatcher later comes before
+        // it. The terminal is sent nothing: back is navigation, not a key.
+        onBackPressedDispatcher.addCallback(this) {}
 
         // The screen stays on while a tab is working, and is left to its
         // timeout when none is. Set on the main thread, where the window is.
