@@ -122,8 +122,14 @@ class HeadlessRun(
             .getOrNull() ?: return null
         // A stop that began while this one was starting found nothing alive and
         // has finished; what it did not see is ended here.
+        // The pid is cleared with the switch, under the lock its readers and
+        // the reader that names it take, so a pid is only ever the current
+        // process's.
         val stopped = synchronized(this) {
-            if (stopping == null) process = started
+            if (stopping == null) {
+                process = started
+                pid = null
+            }
             stopping != null
         }
         if (stopped) {
@@ -184,7 +190,7 @@ class HeadlessRun(
             if (!named) {
                 named = true
                 pidOf(line)?.let {
-                    if (this.process === process) pid = it
+                    synchronized(this) { if (this.process === process) pid = it }
                     return@drain
                 }
             }
