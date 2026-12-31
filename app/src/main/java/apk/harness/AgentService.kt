@@ -377,15 +377,16 @@ class AgentService : Service() {
     /**
      * A button sending [action] about [tab], or about every listed tab when
      * [tab] is null, to this service. Its title is a glyph alone: two heavy
-     * bars, a red square, a triangle, text glyphs, so the button's colour and
-     * a colour span reach them. A screen reader reads the button's words in
-     * place of the glyph.
+     * bars for either pause, red for pause now, and a triangle for resume.
+     * Text glyphs rather than emoji, so the button's colour and a colour span
+     * reach them. A screen reader reads the button's words in place of the
+     * glyph.
      */
     private fun action(tab: TabIdentity?, action: PauseAction): Notification.Action {
         val all = if (tab == null) " all" else ""
         val title = when (action) {
             PauseAction.WhenIdle -> glyph("\u275A\u275A", "Pause$all when idle", red = false)
-            PauseAction.Now -> glyph("\u25A0", "Pause$all now", red = true)
+            PauseAction.Now -> glyph("\u275A\u275A", "Pause$all now", red = true)
             PauseAction.Resume -> glyph("\u25B6\uFE0E", "Resume$all", red = false)
         }
         // The action and the tab's tag, or `all`, make each button's intent its
