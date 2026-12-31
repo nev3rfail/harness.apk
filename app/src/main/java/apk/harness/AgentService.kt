@@ -172,15 +172,27 @@ class AgentService : Service() {
         // The dots and the count follow the stop; a stop writes no record.
         Roster.refresh()
         // The system drops updates an app posts faster than a few a second,
-        // which a harness-wide action over many tabs can; every notification
-        // is posted again once the burst is over.
+        // which a harness-wide action over many tabs can. What is posted from
+        // here to the repost is posted again, one notification at a time.
+        burst = LinkedHashSet()
+        reposting.clear()
         main.removeCallbacks(repost)
         main.postDelayed(repost, REPOST_MS)
     }
 
-    private val repost = Runnable {
-        posted.clear()
-        recount()
+    // The ids posted since a pause action, and those still to post again.
+    private var burst: LinkedHashSet<Int>? = null
+    private val reposting = ArrayDeque<Int>()
+
+    private val repost = object : Runnable {
+        override fun run() {
+            burst?.let { reposting.addAll(it) }
+            burst = null
+            val id = reposting.removeFirstOrNull() ?: return
+            posted.remove(id)
+            recount()
+            if (reposting.isNotEmpty()) main.postDelayed(this, REPOST_STEP_MS)
+        }
     }
 
     /**
@@ -266,6 +278,7 @@ class AgentService : Service() {
         val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         manager.notify(id, build())
         posted[id] = key
+        burst?.add(id)
     }
 
     private fun cancelTabs(ids: Set<Int>) {
@@ -593,6 +606,9 @@ class AgentService : Service() {
 
         /** How long after a pause action every notification is posted again. */
         private const val REPOST_MS = 1_000L
+
+        /** The spacing of those posts, under the system's rate for updates. */
+        private const val REPOST_STEP_MS = 300L
 
         /** How often the roster is read again while the service runs. */
         private const val REREAD_MS = 30_000L
