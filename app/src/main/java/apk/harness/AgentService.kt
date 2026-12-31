@@ -83,6 +83,12 @@ class AgentService : Service() {
 
     private var shown = emptySet<Int>()
 
+    // What each notification in the shade shows, by id. A count posts only a
+    // notification whose content changed: a count comes on every record
+    // written, and every post is work for the system's shade. Cleared on the
+    // reread, so a notification the operator dismissed comes back.
+    private val posted = HashMap<Int, Any>()
+
     private val reread = object : Runnable {
         override fun run() {
             // A killed agent makes no event, so the roster is read again while
@@ -90,6 +96,7 @@ class AgentService : Service() {
             // a shell job that stopped getting anywhere changes no record, and a
             // roster that reads the same publishes nothing.
             Roster.refresh()
+            posted.clear()
             recount()
             main.postDelayed(this, REREAD_MS)
         }
@@ -116,7 +123,9 @@ class AgentService : Service() {
         // Every start, not only the first: a start the platform delivers must be
         // answered with a foreground notification, whether or not the service
         // was already running.
-        startForeground(NOTIFICATION_ID, harness(Work.working.value))
+        val shows = harnessShows(Work.working.value)
+        startForeground(NOTIFICATION_ID, harness(shows))
+        posted[NOTIFICATION_ID] = shows
         latestStart = startId
         intent?.data?.let { data -> act(intent.action, data.schemeSpecificPart.takeIf { data.scheme == TAB_SCHEME }) }
         restingSince = null
@@ -216,20 +225,35 @@ class AgentService : Service() {
      * tabs' group summary while there is a tab.
      */
     private fun notifyWorking(working: List<TabIdentity>) {
-        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        manager.notify(NOTIFICATION_ID, harness(working))
+        val shows = harnessShows(working)
+        post(NOTIFICATION_ID, shows) { harness(shows) }
         val tabs = listed(working)
         val ids = tabs.mapTo(HashSet()) { tabId(it) }
         val roster = Roster.roster.value
-        for (tab in tabs) manager.notify(tabId(tab), tabNotification(tab, offers(tab, roster)))
-        if (tabs.isEmpty()) manager.cancel(SUMMARY_ID) else manager.notify(SUMMARY_ID, summary())
+        for (tab in tabs) {
+            val offers = offers(tab, roster)
+            val key = listOf(tab.label, tab.sessionId, Work.pauses.state.value[tab.tag]?.javaClass, offers)
+            post(tabId(tab), key) { tabNotification(tab, offers) }
+        }
+        if (tabs.isEmpty()) cancelTabs(setOf(SUMMARY_ID)) else post(SUMMARY_ID, Unit) { summary() }
         cancelTabs(shown - ids)
         shown = ids
     }
 
+    /** Posts [build] as [id] unless [id] already shows [key]. */
+    private fun post(id: Int, key: Any, build: () -> Notification) {
+        if (posted[id] == key) return
+        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        manager.notify(id, build())
+        posted[id] = key
+    }
+
     private fun cancelTabs(ids: Set<Int>) {
         val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        for (id in ids) manager.cancel(id)
+        for (id in ids) {
+            manager.cancel(id)
+            posted.remove(id)
+        }
     }
 
     private fun open(): PendingIntent = PendingIntent.getActivity(
@@ -245,8 +269,21 @@ class AgentService : Service() {
      * drawn as a row of its own while the group has a tab, so its buttons would
      * not show.
      */
-    private fun harness(working: List<TabIdentity>): Notification {
+    private fun harness(shows: Pair<String, List<PauseAction>>): Notification {
         channels(this)
+        val builder = builder(this, CHANNEL_ID)
+            .setContentTitle(getString(R.string.app_name))
+            .setContentText(shows.first)
+            .setSmallIcon(android.R.drawable.stat_notify_sync)
+            .setContentIntent(open())
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+        for (action in shows.second) builder.addAction(action(null, action))
+        return builder.build()
+    }
+
+    /** The foreground notification's text and buttons, for [working]. */
+    private fun harnessShows(working: List<TabIdentity>): Pair<String, List<PauseAction>> {
         val roster = Roster.roster.value
         val tabs = listed(working)
         val stopped = Work.pauses.stopped()
@@ -260,15 +297,7 @@ class AgentService : Service() {
             working.size == 1 -> working.single().label.ifEmpty { getString(R.string.service_running) }
             else -> "${working.size} tabs working"
         }
-        val builder = builder(this, CHANNEL_ID)
-            .setContentTitle(getString(R.string.app_name))
-            .setContentText(text)
-            .setSmallIcon(android.R.drawable.stat_notify_sync)
-            .setContentIntent(open())
-            .setOngoing(true)
-            .setOnlyAlertOnce(true)
-        for (action in harnessActions(tabs.map { offers(it, roster) })) builder.addAction(action(null, action))
-        return builder.build()
+        return text to harnessActions(tabs.map { offers(it, roster) })
     }
 
     /** The summary that bundles the tabs' notifications. */
