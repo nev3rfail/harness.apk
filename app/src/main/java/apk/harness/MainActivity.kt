@@ -137,9 +137,12 @@ class MainActivity : ComponentActivity() {
 
     /**
      * A request waiting for the storage permission, run again when it is
-     * granted. Set and read on the main thread; non-null while the dialog is up.
+     * granted. Set and read on the main thread.
      */
     private var awaitingGrant: OpenRequest.Open? = null
+
+    /** Whether the storage dialog is up, launched and not yet answered. On the main thread. */
+    private var asking = false
 
     /** Whether the request waiting is a restore's, which never opens the settings. */
     private var awaitingFromRestore = false
@@ -164,9 +167,10 @@ class MainActivity : ComponentActivity() {
     private val storageGrant = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
     ) { answer ->
+        asking = false
+        val replaced = replacedWhileAsking.also { replacedWhileAsking = false }
         val waiting = awaitingGrant ?: return@registerForActivityResult
         awaitingGrant = null
-        val replaced = replacedWhileAsking.also { replacedWhileAsking = false }
         val holder = tabs ?: return@registerForActivityResult
         when {
             holdsStorage(this) -> lifecycleScope.launch(Dispatchers.IO) { open(holder, waiting) }
@@ -372,6 +376,8 @@ class MainActivity : ComponentActivity() {
                     restored = true
                     pendingOpen.also { pendingOpen = null }
                 }
+                // A screen that went away during the restore opens nothing.
+                if (isDestroyed) return@launch
                 when (next) {
                     is OpenRequest.Open -> open(it, next)
                     is OpenRequest.Refused -> runOnUiThread { toast(next.reason) }
@@ -454,11 +460,15 @@ class MainActivity : ComponentActivity() {
             runOnUiThread { toast("${request.directory} is not a directory.") }
             return false
         }
-        // A restore's tab waiting on the grant would take the screen from this
-        // one when the grant arrives.
-        runOnUiThread { if (awaitingFromRestore) awaitingGrant = null }
+        val opened = openIn(tabs, directory, request.session)
+        // A restore's tab still waiting on the grant would take the screen from
+        // this one when the grant arrives.
+        if (opened) runOnUiThread { if (awaitingFromRestore) awaitingGrant = null }
+        return opened
+    }
 
-        val session = request.session
+    /** Opens [session], or a conversation, in [directory], which is readable. */
+    private fun openIn(tabs: AgentTabs, directory: File, session: String?): Boolean {
         if (session != null) {
             if (tabs.show(session)) return true
             if (tabs.hasTab(session)) return tabs.openDormant(session) != null
@@ -480,7 +490,8 @@ class MainActivity : ComponentActivity() {
     private fun awaitGrant(request: OpenRequest.Open, fromRestore: Boolean = false): Boolean {
         // Held on the main thread, where the dialog's answer arrives.
         runOnUiThread {
-            val asking = awaitingGrant != null
+            // A screen that has gone has no dialog to show.
+            if (isDestroyed) return@runOnUiThread
             awaitingGrant = request
             awaitingFromRestore = fromRestore
             if (asking) {
@@ -490,7 +501,9 @@ class MainActivity : ComponentActivity() {
             if (runCatching { storageGrant.launch(STORAGE) }.isFailure) {
                 awaitingGrant = null
                 toast(NO_STORAGE)
+                return@runOnUiThread
             }
+            asking = true
         }
         return false
     }

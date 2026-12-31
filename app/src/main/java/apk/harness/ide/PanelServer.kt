@@ -65,6 +65,7 @@ class PanelServer(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var socket: ServerSocket? = null
     private var config: File? = null
+    private var configWritten: String? = null
 
     val port: Int get() = socket?.localPort ?: 0
 
@@ -96,7 +97,10 @@ class PanelServer(
     }
 
     fun stop() {
-        config?.delete()
+        // The home's config is shared with the next screen's server, which may
+        // have written its own already; only this server's text is deleted.
+        config?.takeIf { file -> runCatching { file.readText() }.getOrNull() == configWritten }?.delete()
+        configWritten = null
         config = null
         tokens.clear()
         runCatching { socket?.close() }
@@ -157,7 +161,9 @@ class PanelServer(
     private fun writeConfig(port: Int) {
         tokens[appToken] = NO_CHAT
         val file = File(workspace, CONFIG_NAME)
-        file.writeText(configText(port, appToken))
+        val text = configText(port, appToken)
+        file.writeText(text)
+        configWritten = text
         config = file
     }
 

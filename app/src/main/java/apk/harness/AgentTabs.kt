@@ -135,6 +135,7 @@ class AgentTabs(
 
     // Set by stopAll, under the lock, so a tab built while the agents were
     // being stopped is released rather than added to a list that is gone.
+    @Volatile
     private var stopped = false
 
     // What each tab knows about following its agent, by key.
@@ -150,7 +151,7 @@ class AgentTabs(
     private var inFront = false
 
     @Volatile
-    private var leftFrontAt = Long.MIN_VALUE
+    private var leftFrontAt: Long? = null
 
     /**
      * Says whether the screen is in front. A turn starting in the tab on screen
@@ -269,6 +270,8 @@ class AgentTabs(
         val began = now()
         var polls = 0
         while (true) {
+            // A screen that went away while this waited starts nothing more.
+            if (stopped) return false
             val holders = Roster.readNow().filter { it.sessionId in sessionIds }
             if (holders.isEmpty()) {
                 if (polls > 0) Log.i(TAG, "waited ${now() - began} ms for an agent on its way out")
@@ -350,6 +353,7 @@ class AgentTabs(
         usedAt: Long = 0L,
     ): AgentTab? {
         synchronized(lock) {
+            if (stopped) return null
             tabFor(sessionId)?.let { existing ->
                 _activeKey.value = existing.key
                 if (chosen) stamp(existing.key)
@@ -534,8 +538,7 @@ class AgentTabs(
                 val working = agent?.status == BUSY
                 val started = working && busy[tab.key] != true
                 busy[tab.key] = working
-                val front = inFront || time - leftFrontAt < SENT_SLACK_MS
-                val used = started && front && tab.key == _activeKey.value
+                val used = started && tab.key == _activeKey.value && inFrontAt(time, inFront, leftFrontAt)
                 val sessionId = outcome.state.sessionId
                 if (sessionId == tab.sessionId && !used) return@map tab
                 changed = true
@@ -676,8 +679,13 @@ class AgentTabs(
         }
 
         // The key is settled first: the editor and the panel config are both
-        // bound to it, and both are built before the agent starts.
-        val key = synchronized(lock) { nextKey++ }
+        // bound to it, and both are built before the agent starts. A screen
+        // that has gone starts nothing: its next screen may be about to resume
+        // the same conversation.
+        val key = synchronized(lock) {
+            if (stopped) return null
+            nextKey++
+        }
         val tag = UUID.randomUUID().toString()
 
         // Built outside the lock: the editor binds a socket and the session may
@@ -734,7 +742,7 @@ class AgentTabs(
         Roster.refresh()
     }
 
-    private companion object {
+    internal companion object {
         const val TAG = "AgentTabs"
 
         /** What the app's own tab is called until a transcript names it. */
@@ -756,3 +764,11 @@ class AgentTabs(
         const val BUSY = "busy"
     }
 }
+
+/**
+ * Whether a turn starting at [time] counts as the operator's: the screen is in
+ * front, or [leftFrontAt] -- when it last left the front, null for never -- is
+ * less than [AgentTabs.SENT_SLACK_MS] before it.
+ */
+internal fun inFrontAt(time: Long, inFront: Boolean, leftFrontAt: Long?): Boolean =
+    inFront || (leftFrontAt != null && time - leftFrontAt < AgentTabs.SENT_SLACK_MS)
