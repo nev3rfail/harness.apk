@@ -498,6 +498,8 @@ class MainActivity : ComponentActivity() {
                 setIntent(intent)
                 intent.getStringExtra(AgentService.EXTRA_SESSION)?.let { tabs?.show(it) }
             }
+        // Coming back to a chat answers its ask, as switching to it does.
+        tabs?.let { AgentService.clearAsk(this, it.activeKey.value) }
             is OpenRequest.Refused -> toast(request.reason)
             is OpenRequest.Open -> {
                 val holder = tabs
