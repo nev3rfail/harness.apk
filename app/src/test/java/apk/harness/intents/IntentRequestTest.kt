@@ -48,7 +48,7 @@ class IntentRequestTest {
 
     @Test
     fun `every mode is a word`() {
-        for (mode in Mode.entries) assertEquals(mode, parse("""{"mode":"${mode.word}"}""").mode)
+        for (mode in Mode.entries) assertEquals(mode, parse("""{"mode":"${mode.word}","action":"a"}""").mode)
         assertTrue("activity_result" in refusal("""{"mode":"call"}"""))
     }
 
@@ -246,5 +246,78 @@ class IntentRequestTest {
         assertEquals(3, broadcast.getInt("result_code"))
         assertEquals("d", broadcast.getString("result_data"))
         assertEquals("v", broadcast.getJSONObject("result_extras").getString("k"))
+    }
+
+    @Test
+    fun `a reading mode builds its filter from the action, categories and data scheme`() {
+        assertEquals(
+            IntentRequest(
+                mode = Mode.Receive,
+                action = "android.intent.action.PACKAGE_ADDED",
+                categories = listOf("c"),
+                dataScheme = "package",
+                timeoutSeconds = 5,
+            ),
+            parse("""{"mode":"receive","action":"android.intent.action.PACKAGE_ADDED","categories":["c"],"data_scheme":"package","timeout_seconds":5}"""),
+        )
+        assertEquals(Mode.Sticky, parse("""{"mode":"sticky","action":"android.intent.action.BATTERY_CHANGED"}""").mode)
+    }
+
+    @Test
+    fun `a reading mode needs an action`() {
+        assertTrue("action" in refusal("""{"mode":"sticky"}"""))
+        assertTrue("action" in refusal("""{"mode":"receive"}"""))
+    }
+
+    @Test
+    fun `a sending field is refused in a reading mode, and the data scheme in a sending mode`() {
+        val sending = mapOf(
+            "data" to "\"https://x\"", "data_file" to "\"/a\"", "type" to "\"text/plain\"", "package" to "\"p\"",
+            "component" to "\"p/.C\"", "flags" to "[1]", "extras" to """{"a":1}""", "chooser" to "true", "grant_write" to "true",
+        )
+        for ((name, value) in sending) {
+            assertTrue(name, name in refusal("""{"mode":"sticky","action":"a","$name":$value}"""))
+        }
+        // Values that set nothing are not refused.
+        parse("""{"mode":"receive","action":"a","extras":{},"flags":[],"chooser":false,"grant_write":false}""")
+        assertTrue("data_scheme" in refusal("""{"mode":"broadcast","action":"a","data_scheme":"package"}"""))
+    }
+
+    @Test
+    fun `a received intent is its action, data, categories and typed extras`() {
+        val json = receivedJson(
+            ReceivedIntent(
+                action = "android.intent.action.BATTERY_CHANGED",
+                data = "package:x",
+                type = null,
+                categories = listOf("c"),
+                extras = mapOf("level" to 87, "present" to true, "technology" to "Li-ion", "nested" to mapOf("on" to 1L)),
+            ),
+        )
+        assertEquals("android.intent.action.BATTERY_CHANGED", json.getString("action"))
+        assertEquals("package:x", json.getString("data"))
+        assertFalse(json.has("type"))
+        assertEquals("c", json.getJSONArray("categories").getString(0))
+        val extras = json.getJSONObject("extras")
+        assertEquals(87, extras.get("level"))
+        assertEquals(true, extras.get("present"))
+        assertEquals("Li-ion", extras.get("technology"))
+        assertEquals(1L, extras.getJSONObject("nested").get("on"))
+        val bare = receivedJson(ReceivedIntent(action = "a"))
+        assertFalse(bare.has("categories"))
+        assertEquals(0, bare.getJSONObject("extras").length())
+    }
+
+    @Test
+    fun `a received intent is the answer, and nothing kept or received is an error`() {
+        val (text, error) = answerOf(IntentOutcome.Received(ReceivedIntent(action = "a", extras = mapOf("level" to 5))))
+        assertFalse(error)
+        assertEquals(5, JSONObject(text).getJSONObject("extras").getInt("level"))
+        val (none, noneError) = answerOf(IntentOutcome.NoSticky("x.y"))
+        assertTrue(noneError)
+        assertTrue("x.y" in none && "receive" in none)
+        val (late, lateError) = answerOf(IntentOutcome.NothingReceived("x.y", 3))
+        assertTrue(lateError)
+        assertTrue("x.y" in late && "3 s" in late)
     }
 }

@@ -8,6 +8,7 @@ import android.content.ClipData
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.database.Cursor
 import android.graphics.Bitmap
@@ -19,6 +20,7 @@ import android.os.Looper
 import android.provider.OpenableColumns
 import android.view.WindowManager
 import apk.harness.assist.holdsAssistant
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.core.content.IntentCompat
 import java.io.File
@@ -33,8 +35,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * The Android half of `send_intent`: the [Intent] a request becomes, and its
- * sending in each [Mode]. What a reply holds is read under [replies], one
- * directory per call.
+ * sending in each [Mode], or the broadcast a reading mode reads. What a reply
+ * holds is read under [replies], one directory per call.
  */
 suspend fun send(context: Context, request: IntentRequest, replies: File): IntentOutcome {
     var created = emptyList<File>()
@@ -75,6 +77,7 @@ private suspend fun dispatch(context: Context, request: IntentRequest, built: Bu
             } else context.startService(built.intent)
             started?.let { IntentOutcome.Started(it.flattenToShortString()) } ?: IntentOutcome.NoHandler
         }
+        Mode.Sticky, Mode.Receive -> read(context, request, File(replies, UUID.randomUUID().toString()))
     }
 } catch (refused: IntentRefusal) {
     IntentOutcome.Failed(refused.message!!)
@@ -258,6 +261,53 @@ private suspend fun broadcast(context: Context, intent: Intent, timeoutSeconds: 
             context.sendOrderedBroadcast(intent, null, last, Handler(Looper.getMainLooper()), 0, null, null)
         }
     } ?: IntentOutcome.TimedOut(timeoutSeconds, broadcast = true)
+
+/**
+ * The broadcast a reading mode asks for: the sticky one kept for the filter, or
+ * the next one to arrive within the timeout. The receiver is registered on the
+ * application context, so it outlives a recreation of the activity the call
+ * came through, and is exported: the broadcasts read come from the system and
+ * other apps, and from Android 13 a receiver says whether they reach it.
+ */
+private suspend fun read(context: Context, request: IntentRequest, directory: File): IntentOutcome {
+    val action = request.action!!
+    val filter = IntentFilter(action)
+    request.categories.forEach(filter::addCategory)
+    request.dataScheme?.let(filter::addDataScheme)
+    val app = context.applicationContext
+    val main = Handler(Looper.getMainLooper())
+    if (request.mode == Mode.Sticky) {
+        return ContextCompat.registerReceiver(app, null, filter, null, main, ContextCompat.RECEIVER_EXPORTED)
+            ?.let { IntentOutcome.Received(receivedOf(it, directory)) }
+            ?: IntentOutcome.NoSticky(action)
+    }
+    var receiver: BroadcastReceiver? = null
+    try {
+        return withTimeoutOrNull<IntentOutcome>(request.timeoutSeconds * 1000L) {
+            suspendCancellableCoroutine { waiting ->
+                receiver = object : BroadcastReceiver() {
+                    override fun onReceive(context: Context, intent: Intent) {
+                        // A registration hands over the kept copy of a sticky
+                        // broadcast at once; the next one is what is waited for.
+                        if (isInitialStickyBroadcast || !waiting.isActive) return
+                        waiting.resume(IntentOutcome.Received(receivedOf(intent, directory)))
+                    }
+                }
+                ContextCompat.registerReceiver(app, receiver, filter, null, main, ContextCompat.RECEIVER_EXPORTED)
+            }
+        } ?: IntentOutcome.NothingReceived(action, request.timeoutSeconds)
+    } finally {
+        receiver?.let { runCatching { app.unregisterReceiver(it) } }
+    }
+}
+
+private fun receivedOf(intent: Intent, directory: File) = ReceivedIntent(
+    action = intent.action,
+    data = intent.dataString,
+    type = intent.type,
+    categories = intent.categories?.sorted().orEmpty(),
+    extras = intent.extras?.let { valuesOf(it, directory) }.orEmpty(),
+)
 
 /**
  * A bundle's values as [jsonValue] takes them: a bundle as a map, a URI and an

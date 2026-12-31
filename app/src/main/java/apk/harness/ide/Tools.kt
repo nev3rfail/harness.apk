@@ -115,14 +115,21 @@ class Tools(
         ))
         .put(tool(
             "send_intent",
-            "Send an Android intent to other apps on the phone, as `am start`, `am broadcast` " +
+            "Send an Android intent to other apps on the phone, or receive a broadcast, as `am start`, `am broadcast` " +
                 "and `am startservice` would, which the shell here cannot: open a link, a map " +
                 "or a file in another app, share through the share sheet, start any app or " +
                 "activity by component, open a settings screen, dial, send a broadcast, start " +
                 "a service. With mode activity_result it waits for the app to answer -- a " +
                 "picked contact, photo or file -- and returns the result code, the returned " +
                 "data URI, extras and clip data as JSON, with every content:// URI in it " +
-                "copied to a file under \$TMPDIR/send_intent and its rows queried. Files are " +
+                "copied to a file under \$TMPDIR/send_intent and its rows queried. Mode sticky " +
+                "reads the current value of a sticky system broadcast -- the battery level and " +
+                "charging state ({\"mode\":\"sticky\",\"action\":\"android.intent.action.BATTERY_CHANGED\"}: " +
+                "extras level out of scale, status, plugged, temperature in tenths of a degree), " +
+                "dock state -- and mode receive waits for the next broadcast " +
+                "for an action (power connected, screen off, a package added with data_scheme " +
+                "package) and returns it; both answer the intent's action, data, categories and " +
+                "extras as JSON. Files are " +
                 "any absolute path this app can read; they go out as content:// URIs with a " +
                 "read grant (to a broadcast or service only when package or component names " +
                 "it; from Android 8 a broadcast's grant ends with the call, a service's lasts until the phone " +
@@ -134,7 +141,10 @@ class Tools(
                 .put("mode", string(
                     "activity (default; answers what took it), activity_result (waits for the " +
                         "result), broadcast (ordered; answers the result code, data and " +
-                        "extras the receivers left), service, foreground_service."
+                        "extras the receivers left), service, foreground_service; sticky (the " +
+                        "broadcast the system keeps for action, answered at once) and receive (waits " +
+                        "for the next broadcast for action, up to timeout_seconds) read instead of " +
+                        "sending, and take only action, categories, data_scheme and timeout_seconds."
                 ))
                 .put("action", string("The action, as android.intent.action.VIEW."))
                 .put("data", string("The data URI. Not file://, which Android refuses to send: use data_file."))
@@ -143,6 +153,7 @@ class Tools(
                 ))
                 .put("type", string("The MIME type."))
                 .put("categories", stringArray("Categories, as android.intent.category.BROWSABLE."))
+                .put("data_scheme", string("sticky and receive only: the data scheme the broadcast carries, as package."))
                 .put("package", string("Limit it to one installed app, by package name."))
                 .put("component", string("package/class, the class absolute or starting with a dot."))
                 .put("flags", JSONObject()
@@ -171,7 +182,7 @@ class Tools(
                         "is writable, and deleted again, still empty, when nothing took the intent or " +
                         "its result was not ok (kept after a timeout, when the app may still write it)."))
                 .put("timeout_seconds", number(
-                    "How long activity_result and broadcast wait, 1 to 3600; default 120."
+                    "How long activity_result, broadcast and receive wait, 1 to 3600; default 120."
                 )),
             emptyList(),
         ))
