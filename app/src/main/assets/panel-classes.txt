@@ -7,8 +7,6 @@ androidx.startup.StartupLogger
 androidx.tracing.Trace
 androidx.startup.Initializer
 androidx.startup.R$string
-androidx.tracing.TraceApi29Impl
-androidx.tracing.TraceApi18Impl
 androidx.emoji2.text.EmojiCompatInitializer
 androidx.emoji2.text.EmojiCompat$Config
 androidx.emoji2.text.EmojiCompatInitializer$BackgroundDefaultConfig
@@ -165,7 +163,6 @@ androidx.emoji2.text.EmojiCompatInitializer$BackgroundDefaultLoader$1
 androidx.emoji2.text.EmojiCompatInitializer$BackgroundDefaultLoader$$ExternalSyntheticLambda0
 androidx.core.graphics.PaintCompat
 androidx.emoji2.text.EmojiCompat$CompatInternal
-androidx.emoji2.text.EmojiCompat$CompatInternal19
 androidx.emoji2.text.EmojiCompat$DefaultSpanFactory
 androidx.emoji2.text.EmojiProcessor
 androidx.emoji2.text.DefaultEmojiCompatConfig$DefaultEmojiCompatConfigFactory
@@ -184,7 +181,6 @@ androidx.emoji2.text.TypefaceEmojiSpan
 androidx.emoji2.text.MetadataRepo
 androidx.emoji2.text.flatbuffer.Table
 androidx.emoji2.text.flatbuffer.MetadataList
-androidx.emoji2.text.EmojiCompat$CompatInternal19$1
 androidx.emoji2.text.EmojiExclusions
 androidx.lifecycle.Lifecycling
 androidx.lifecycle.GeneratedAdapter
@@ -1670,7 +1666,6 @@ androidx.compose.ui.platform.AndroidComposeView$resendMotionEventRunnable$1
 androidx.compose.ui.platform.AndroidComposeView$$ExternalSyntheticLambda3
 androidx.compose.ui.platform.AndroidComposeView$resendMotionEventOnLayout$1
 androidx.compose.ui.platform.CalculateMatrixToWindow
-androidx.compose.ui.platform.CalculateMatrixToWindowApi21
 androidx.compose.ui.platform.AndroidComposeViewVerificationHelperMethodsO
 androidx.core.view.ViewCompat
 androidx.compose.ui.platform.ViewRootForTest$Companion
@@ -1679,7 +1674,6 @@ androidx.compose.ui.scrollcapture.ComposeScrollCaptureCallback$ScrollCaptureSess
 androidx.compose.ui.scrollcapture.ScrollCapture
 androidx.compose.ui.input.pointer.PointerIconService
 androidx.compose.ui.platform.AndroidComposeView$pointerIconService$1
-androidx.compose.ui.platform.CalculateMatrixToWindowApi29
 androidx.compose.ui.platform.AndroidComposeView$ViewTreeOwners
 androidx.compose.ui.geometry.Rect
 androidx.compose.ui.focus.FocusDirection
@@ -1688,7 +1682,6 @@ androidx.collection.IntIntMap
 androidx.collection.MutableIntIntMap
 androidx.compose.ui.input.rotary.RotaryScrollEvent
 androidx.core.view.ViewConfigurationCompat
-androidx.compose.ui.platform.MotionEventVerifierApi29
 androidx.compose.ui.focus.FocusDirection$Companion
 androidx.compose.ui.graphics.RectHelper_androidKt
 androidx.compose.ui.geometry.OffsetKt
@@ -2213,8 +2206,6 @@ androidx.compose.ui.platform.AndroidComposeViewAccessibilityDelegateCompat$sortB
 androidx.compose.ui.platform.AndroidComposeViewAccessibilityDelegateCompat$$ExternalSyntheticLambda0
 androidx.compose.ui.text.platform.AndroidAccessibilitySpannableString_androidKt
 androidx.compose.ui.platform.AndroidComposeViewAccessibilityDelegateCompat$boundsUpdatesEventLoop$1
-androidx.core.view.accessibility.AccessibilityNodeProviderCompat$AccessibilityNodeProviderApi19
-androidx.core.view.accessibility.AccessibilityNodeProviderCompat$AccessibilityNodeProviderApi26
 androidx.compose.ui.text.AnnotatedString$Range
 androidx.compose.ui.text.platform.ComposeClickableSpan
 androidx.compose.ui.text.LinkAnnotation
@@ -2312,16 +2303,12 @@ androidx.compose.ui.contentcapture.AndroidContentCaptureManager$boundsUpdatesEve
 androidx.compose.ui.contentcapture.ContentCaptureManager$Companion
 androidx.compose.ui.contentcapture.AndroidContentCaptureManager$ViewTranslationHelperMethods
 androidx.compose.ui.platform.AndroidAccessibilityManager$Companion
-androidx.compose.ui.platform.Api29Impl
 androidx.compose.ui.graphics.AndroidGraphicsContext
 androidx.compose.ui.graphics.AndroidGraphicsContext$Companion
 androidx.compose.ui.graphics.layer.LayerManager
-androidx.compose.ui.graphics.AndroidGraphicsContext$UniqueDrawingIdApi29
 androidx.compose.ui.graphics.layer.view.DrawChildContainer
 androidx.compose.ui.graphics.layer.view.ViewLayerContainer
 androidx.compose.ui.graphics.layer.GraphicsLayerImpl
-androidx.compose.ui.graphics.layer.GraphicsLayerV29
-androidx.compose.ui.graphics.layer.GraphicsLayerV23
 androidx.compose.ui.graphics.layer.GraphicsViewLayer
 androidx.compose.ui.autofill.AutofillNode
 androidx.compose.ui.input.pointer.PointerType
@@ -2358,7 +2345,6 @@ kotlinx.coroutines.InterruptibleKt
 androidx.compose.ui.node.HitTestResult$SubList
 androidx.compose.ui.platform.ClipEntry
 androidx.compose.ui.platform.AndroidClipboardManager_androidKt
-androidx.compose.ui.platform.Api28ClipboardManagerClipClear
 kotlin.io.LinesSequence$iterator$1
 kotlinx.coroutines.InterruptibleKt$runInterruptible$2
 kotlinx.coroutines.ThreadState
@@ -2387,7 +2373,6 @@ androidx.compose.ui.node.DepthSortedSet$DepthComparator$1
 androidx.compose.ui.node.TreeSet
 androidx.compose.ui.node.OnPositionedDispatcher$Companion
 androidx.compose.ui.node.OnPositionedDispatcher$Companion$DepthComparator
-androidx.compose.ui.platform.AndroidViewConfigurationApi34
 androidx.compose.runtime.DerivedState
 androidx.compose.runtime.DerivedSnapshotState
 androidx.compose.runtime.internal.IntRef
@@ -2570,7 +2555,6 @@ androidx.compose.ui.text.font.AndroidFontLoader_androidKt
 androidx.compose.ui.text.font.FontLoadingStrategy
 androidx.compose.ui.text.font.FontLoadingStrategy$Companion
 androidx.compose.ui.text.font.FontWeightAdjustmentHelper
-androidx.compose.ui.text.font.FontWeightAdjustmentHelperApi31
 androidx.compose.ui.text.font.PlatformResolveInterceptor$Companion$Default$1
 androidx.compose.ui.text.platform.Synchronization_jvmKt
 androidx.compose.ui.text.platform.SynchronizedObject
@@ -2600,10 +2584,7 @@ androidx.compose.ui.text.font.GenericFontFamily
 androidx.compose.ui.text.font.LoadedFontFamily
 androidx.compose.ui.text.font.Typeface
 androidx.compose.ui.text.platform.AndroidTypeface
-androidx.compose.ui.text.font.PlatformTypefacesApi28
 androidx.compose.ui.text.font.PlatformTypefacesApi
-androidx.compose.ui.text.font.TypefaceCompatApi26
-androidx.compose.ui.text.font.TypefaceHelperMethodsApi28
 androidx.compose.ui.text.font.FontFamily$Companion
 androidx.compose.ui.focus.FocusInteropUtils
 androidx.compose.ui.focus.FocusInteropUtils$Companion
@@ -4668,7 +4649,6 @@ androidx.compose.ui.text.android.style.IndentationFixSpan_androidKt
 androidx.compose.ui.text.android.StaticLayoutFactory
 androidx.compose.ui.text.android.LayoutHelper
 androidx.compose.ui.text.android.HorizontalPositionCache
-androidx.compose.ui.text.android.AndroidLayoutApi34
 androidx.compose.ui.text.android.TextLayoutGetRangeForRectExtensions_androidKt
 androidx.compose.ui.text.android.TextAndroidCanvas
 androidx.compose.ui.text.android.SpannedExtensions_androidKt
@@ -4980,10 +4960,7 @@ androidx.compose.ui.graphics.layer.GraphicsLayerImpl$Companion$DefaultDrawBlock$
 androidx.compose.ui.graphics.layer.GraphicsLayer$Companion
 androidx.compose.ui.graphics.layer.LayerManager$Companion
 androidx.compose.ui.graphics.layer.LayerSnapshotImpl
-androidx.compose.ui.graphics.layer.LayerSnapshotV21
-androidx.compose.ui.graphics.layer.LayerSnapshotV28
 androidx.compose.ui.graphics.layer.SurfaceUtils
-androidx.compose.ui.graphics.layer.LayerSnapshotV22
 androidx.compose.ui.graphics.layer.GraphicsLayer$drawBlock$1
 androidx.compose.ui.graphics.layer.GraphicsLayer$clipDrawBlock$1
 androidx.compose.ui.graphics.layer.ChildLayerDependenciesTracker
@@ -4997,7 +4974,6 @@ androidx.compose.ui.geometry.RoundRect$Companion
 androidx.compose.ui.text.android.LayoutCompat_androidKt
 androidx.compose.ui.text.android.LayoutHelper$BidiRun
 androidx.compose.ui.graphics.PixelMap
-androidx.compose.ui.graphics.Api26Bitmap
 androidx.compose.ui.graphics.AndroidImageBitmap
 androidx.compose.ui.graphics.AndroidColorSpace_androidKt
 androidx.compose.ui.graphics.ColorSpaceVerificationHelper
@@ -5009,7 +4985,6 @@ androidx.compose.ui.platform.ViewLayer$Companion$getMatrix$1
 androidx.compose.ui.platform.ViewLayer$Companion$OutlineProvider$1
 androidx.compose.ui.platform.OutlineResolver
 androidx.compose.ui.platform.LayerMatrixCache
-androidx.compose.ui.platform.ViewLayer$UniqueDrawingIdApi29
 androidx.compose.ui.platform.ViewLayerVerificationHelper28
 androidx.compose.ui.platform.ViewLayerVerificationHelper31
 kotlinx.coroutines.flow.internal.ChannelFlowTransformLatest$flowCollect$3$1

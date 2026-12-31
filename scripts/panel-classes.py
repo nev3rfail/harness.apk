@@ -10,9 +10,11 @@
 #   python3 scripts/panel-classes.py panel.hprof app/build/outputs/apk/debug/app-debug.apk app/src/main/assets/panel-classes.txt
 #
 # A dump in which the warm-up ran holds the previous list's classes and is
-# refused. Classes that exist for one range of API levels (`$Api21Impl`,
-# `ReflectionHolder` and the like) are left out: a summon loads them on any
-# level, and initializing one outside its range does work no summon does.
+# refused. Classes named for one range of API levels (`Api29Impl`, `$Impl30`,
+# `GraphicsLayerV29`, `ReflectionHolder` and the like) are left out, the one
+# for the running level too: a summon loads them on any level, and
+# initializing one outside its range does work no summon does. The match is by
+# name and approximate: a holder named with a letter (`...MethodsO`) stays.
 import re, struct, sys, zipfile
 def hprof_classes(path):
     d = open(path, 'rb').read()
@@ -50,9 +52,9 @@ apk = zipfile.ZipFile(sys.argv[2]); own = set()
 for n in apk.namelist():
     if n.startswith('classes') and n.endswith('.dex'): own.update(dex_classes(apk.read(n)))
 loaded = [c for c in dict.fromkeys(hprof_classes(sys.argv[1])) if c in own]
-if 'apk.harness.assist.WarmKt' in loaded:
+if 'apk.harness.assist.WarmKt$warmPanel$1' in loaded:
     sys.exit('the warm-up ran in this process; verify the app first (cmd package compile -m verify -f) and dump again')
-per_level = re.compile(r'\$(Api|Impl|BuilderImpl|TypeImpl)\d+|ReflectionHolder')
+per_level = re.compile(r'Api\d+|\$(Impl|BuilderImpl|TypeImpl)\d+|ReflectionHolder|CompatInternal\d+|V\d+$')
 loaded = [c for c in loaded if not per_level.search(c)]
 open(sys.argv[3], 'w', newline='\n').write('\n'.join(loaded) + '\n')
 print(len(own), 'classes in the APK;', len(loaded), 'of them loaded')

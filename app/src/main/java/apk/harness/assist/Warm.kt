@@ -47,9 +47,13 @@ fun warmPanel(context: Context) {
     val start = SystemClock.uptimeMillis()
     var next = 0
     var missing = 0
+    var failed = 0
     Looper.getMainLooper().queue.addIdleHandler(object : MessageQueue.IdleHandler {
         override fun queueIdle(): Boolean {
-            if (warmState != WarmState.Running) return false
+            if (warmState != WarmState.Running) {
+                Log.i(TAG, "stopped warming the panel's classes at $next of ${names.size}")
+                return false
+            }
             val began = SystemClock.uptimeMillis()
             while (next < names.size && SystemClock.uptimeMillis() - began < BUDGET_MS) {
                 val name = names[next++]
@@ -57,8 +61,9 @@ fun warmPanel(context: Context) {
                     Class.forName(name, true, loader)
                 } catch (gone: ClassNotFoundException) {
                     missing++
-                } catch (failed: Throwable) {
-                    Log.w(TAG, "$name did not initialize", failed)
+                } catch (error: LinkageError) {
+                    failed++
+                    Log.w(TAG, "$name did not initialize", error)
                 }
             }
             if (next < names.size) {
@@ -67,15 +72,15 @@ fun warmPanel(context: Context) {
                 return true
             }
             warmState = WarmState.Done
-            Log.i(TAG, "initialized ${names.size - missing} classes for the panel in ${SystemClock.uptimeMillis() - start} ms; $missing listed are gone")
+            Log.i(TAG, "initialized ${names.size - missing - failed} classes for the panel in ${SystemClock.uptimeMillis() - start} ms; $missing listed are gone, $failed failed")
             return false
         }
     })
 }
 
-/** A summon is showing the panel: what is left, its frame initializes itself. */
+/** A summon is showing the panel: what is left, its frame initializes itself; a warm-up not yet begun does not begin. */
 fun stopWarmingPanel() {
-    if (warmState == WarmState.Running) warmState = WarmState.Done
+    warmState = WarmState.Done
 }
 
 private enum class WarmState { Idle, Running, Done }
