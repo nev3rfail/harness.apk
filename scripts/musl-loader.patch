@@ -25,3 +25,28 @@
  			char *opt = argv[0]+2;
  			*argv++ = (void *)-1;
  			if (!*opt) {
+--- a/src/stdio/fopen.c
++++ b/src/stdio/fopen.c
+@@ -18,7 +18,21 @@
+ 	/* Compute the flags to pass to open() */
+ 	flags = __fmodeflags(mode);
+ 
+-	fd = sys_open(filename, flags, 0666);
++	/* A file under /etc that the app stages is read from the staged copy:
++	 * Android has no /etc/resolv.conf, and the runtimes that read it
++	 * through fopen (c-ares among them) wait out a loopback nameserver
++	 * without one. Anything the app does not stage is read where it is. */
++	static const char staged_etc[] = "@STAGED_ETC@";
++	char staged[256];
++	size_t n = sizeof staged_etc - 1;
++	fd = -1;
++	if (*mode == 'r' && !strchr(mode, '+') && !strncmp(filename, "/etc/", 5)
++	    && n + strlen(filename+5) < sizeof staged) {
++		memcpy(staged, staged_etc, n);
++		strcpy(staged+n, filename+5);
++		fd = sys_open(staged, flags, 0666);
++	}
++	if (fd < 0) fd = sys_open(filename, flags, 0666);
+ 	if (fd < 0) return 0;
+ 	if (flags & O_CLOEXEC)
+ 		__syscall(SYS_fcntl, fd, F_SETFD, FD_CLOEXEC);

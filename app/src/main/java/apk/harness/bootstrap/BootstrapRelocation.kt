@@ -60,8 +60,9 @@ fun rewriteManifests(dpkgInfo: File, applicationId: String): Int {
  *
  * musl opens `/etc/resolv.conf`, `/etc/hosts` and `/etc/services` from inside
  * libc, through calls that never reach the PLT, so nothing outside the library
- * can redirect them. The loader is built with those paths rewritten to sit under
- * one application id; every channel's id is the same eleven characters, so the
+ * can redirect them; its `fopen` reads a file under `/etc` from the staged
+ * directory when the app stages it there. The loader is built with those paths
+ * and that directory rewritten to sit under one application id; every channel's id is the same eleven characters, so the
  * copy staged for another one is the same bytes with the name swapped.
  *
  * A count of zero is not an error: a channel whose id is the one the loader was

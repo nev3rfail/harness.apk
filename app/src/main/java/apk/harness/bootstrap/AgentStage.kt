@@ -311,6 +311,8 @@ class AgentStage(private val context: Context) {
         const val CONFIG_NAME = ".claude.json"
         const val ONBOARDED = """{"hasCompletedOnboarding":true}"""
 
+        // A preload naming the resolvers, for an agent.sh of the operator's own
+        // that points BUN_OPTIONS at it; Bun refuses to start on a missing one.
         const val SETDNS_NAME = "setdns.js"
 
         // Public resolvers, because the ones the device holds are reachable
