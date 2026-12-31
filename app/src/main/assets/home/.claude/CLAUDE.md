@@ -79,10 +79,11 @@ Reach for these instead of printing something the terminal renders badly:
   notification is posted and carries nothing back, so say what you need here as
   well.
 - `list_projects_and_chats` answers the operator's chats drawer as JSON: each
-  project's `path`, `name`, `reachable` and `chat_count`, and per chat its
-  `session_id`, `title`, `last_prompt`, UTC `last_activity`, `open` (has a tab),
-  `current` (on screen) and `state` (`working`, `waiting`, `idle`, `paused`;
-  absent with no agent). Most recent first. Without `project`, `offset` and
+  project's `path`, `name`, `reachable`, UTC `last_activity` and `chat_count`,
+  and per chat its `session_id`, `title`, `last_prompt`, `last_activity`, `open`
+  (has a tab), `current` (on screen), `state` (`working`, `waiting`, `idle`,
+  `paused`; absent with no agent) and `backend`. Most recent first, the chats
+  naming no folder last; a tab with nothing sent yet has the call's time. Without `project`, `offset` and
   `limit` (default 10, at most 50) page over projects, each with its 5 newest
   chats; with `project` (a `path`, or `""` for chats naming no folder) they page
   over that project's chats (default 20). `next_offset` is present while more

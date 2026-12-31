@@ -153,6 +153,11 @@ class ChatListTest {
             "No project has the path /nowhere; call without project for the list.",
             error("""{"project":"/nowhere"}"""),
         )
+        val named = ChatList(listOf(dev), emptyMap(), emptySet(), null)
+        assertTrue(
+            listChats(named, JSONObject("""{"project":""}""")).exceptionOrNull()!!.message!!
+                .startsWith("No chat names no folder;"),
+        )
     }
 
     @Test

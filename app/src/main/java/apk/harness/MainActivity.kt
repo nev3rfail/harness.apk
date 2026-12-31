@@ -123,6 +123,8 @@ class MainActivity : ComponentActivity() {
 
     // Built once the userland is installed rather than in onCreate, so it is
     // absent while the install runs.
+    // Volatile: the panel server's threads read it.
+    @Volatile
     private var tabs: AgentTabs? = null
     private lateinit var panels: PanelServer
     private lateinit var tools: Tools
@@ -276,8 +278,9 @@ class MainActivity : ComponentActivity() {
             // The permission prompt and the fix need a Context; what the
             // answer says is decided in `apk.harness.location`.
             locate = { seconds -> locate(applicationContext, seconds) },
-            // What the chats drawer draws, read the way it reads it. Before the
-            // tabs exist there are none, and the history alone is listed.
+            // What the chats drawer draws, from the functions it draws with.
+            // Before the tabs exist there are none, and the history alone is
+            // listed.
             chatList = {
                 val holder = tabs
                 val open = openTabsOf(holder?.tabs?.value.orEmpty(), holder?.dormant?.value.orEmpty())

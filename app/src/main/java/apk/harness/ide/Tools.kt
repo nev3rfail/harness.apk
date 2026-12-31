@@ -233,15 +233,15 @@ class Tools(
                 "last prompt, last activity, whether the chat has a tab (open), is on screen " +
                 "(current), and its agent's state (working, waiting, idle, paused; absent " +
                 "with no agent running), with the session id. Projects and chats most recent " +
-                "first. Without project, offset and limit page over projects, each with " +
+                "first, the chats naming no folder last. Without project, offset and limit page over projects, each with " +
                 "chat_count and its 5 newest chats; with project, they page over that " +
                 "project's chats. next_offset is in the answer while more remain.",
             JSONObject()
                 .put("project", string(
                     "A project's path from an earlier answer, or \"\" for the chats naming no folder."
                 ))
-                .put("offset", number("How many to skip; default 0."))
-                .put("limit", number("How many to answer, 1 to 50; default 10 projects or 20 chats.")),
+                .put("offset", integer("How many to skip; default 0."))
+                .put("limit", integer("How many to answer, 1 to 50; default 10 projects or 20 chats.")),
             emptyList(),
         ))
 
@@ -419,6 +419,9 @@ class Tools(
 
     private fun number(description: String) =
         JSONObject().put("type", "number").put("description", description)
+
+    private fun integer(description: String) =
+        JSONObject().put("type", "integer").put("description", description)
 
     private fun stringArray(description: String) = JSONObject()
         .put("type", "array")

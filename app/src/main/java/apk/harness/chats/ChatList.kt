@@ -66,7 +66,8 @@ fun listChats(list: ChatList, arguments: JSONObject): Result<JSONObject> {
     // The key a project row answers to: its path, or "" for the one naming none.
     val project = list.projects.firstOrNull { it.key == wanted.toString() }
         ?: return Result.failure(IllegalArgumentException(
-            "No project has the path $wanted; call without project for the list.",
+            (if (wanted == "") "No chat names no folder" else "No project has the path $wanted") +
+                "; call without project for the list.",
         ))
     val page = project.chats.drop(offset).take(limit)
     return Result.success(
