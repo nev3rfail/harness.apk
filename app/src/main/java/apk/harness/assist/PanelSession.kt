@@ -203,14 +203,14 @@ class PanelSession(context: Context) :
             val now = SystemClock.uptimeMillis()
             val applies = parked.filter { parkedApplies(it.summon, summon, it.at, now) }
             (parked - applies.toSet()).forEach { it.file?.delete() }
-            // Text delivered before the show has answered it already, and
-            // counts as the structure an open screenshot request waits for.
+            // Text delivered before the show is applied and stands until the
+            // summon's own text replaces it within the wait; it counts as the
+            // structure an open screenshot request waits for.
             val parkedText = applies.any { it.text }
-            val request = open.copy(text = !parkedText, gotStructure = open.gotStructure || parkedText)
-            summoned.request = request.copy(open = !(request.gotStructure && (!request.shot || request.gotScreenshot)))
+            summoned.request = open.copy(text = true, gotStructure = open.gotStructure || parkedText)
             applies.forEach { it.apply(summoned) }
             main.removeCallbacks(expire)
-            if (summoned.request?.open == true) main.postDelayed(expire, CONTEXT_WAIT) else endContext()
+            main.postDelayed(expire, CONTEXT_WAIT)
         } else parked.forEach { it.file?.delete() }
         visible = true
         registry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
@@ -307,12 +307,12 @@ class PanelSession(context: Context) :
         // A frame after the panel has gone or been replaced asks nothing, and
         // draws whatever panel is there again.
         val stale = { !visible || state !== current }
-        val drop = { current.request = timeOut(current.request).first; endContext() }
+        val abandon = { current.request = timeOut(current.request).first; endContext() }
         // Two frames: the first draws the panel invisible, the second follows it.
         Choreographer.getInstance().postFrameCallback {
-            if (stale()) { drop(); return@postFrameCallback }
+            if (stale()) { abandon(); return@postFrameCallback }
             Choreographer.getInstance().postFrameCallback {
-                if (stale()) { drop(); return@postFrameCallback }
+                if (stale()) { abandon(); return@postFrameCallback }
                 Assistant.service?.setDisabledShowContext(DISABLED_CONTEXT and flags.inv())
                 Assistant.service?.showSession(Assistant.requestArgs(), flags)
                 main.removeCallbacks(expire)

@@ -17,7 +17,6 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.OpenableColumns
-import android.view.WindowManager
 import apk.harness.assist.holdsAssistant
 import androidx.core.content.FileProvider
 import androidx.core.content.IntentCompat
@@ -50,7 +49,8 @@ suspend fun send(context: Context, request: IntentRequest, replies: File): Inten
     // A file made empty for an app to write goes again, still empty, when
     // nothing took the intent or its result was not ok. After a timeout, or a
     // call cancelled mid-wait, the app may still be writing it, so it stays.
-    val writing = outcome is IntentOutcome.Started || outcome is IntentOutcome.TimedOut ||
+    // A broadcast's grant ends with the call, so after its timeout nothing can write the file.
+    val writing = outcome is IntentOutcome.Started || (outcome is IntentOutcome.TimedOut && !outcome.broadcast) ||
         (outcome is IntentOutcome.Replied && outcome.reply.code == RESULT_OK)
     if (!writing) created.filter { it.length() == 0L }.forEach { it.delete() }
     return outcome
@@ -104,17 +104,19 @@ private fun build(context: Context, request: IntentRequest): Built {
     // output: one that does not exist yet is made empty once the request has
     // been read whole. A missing data file or list entry is a mistyped path.
     val outputs = request.extras.values.filterIsInstance<Extra.FileValue>().map { File(it.path).path }.toSet()
-    val toCreate = request.files.distinct().map(::File).filter { file ->
+    // Each path once, as File spells it, so one file written two ways is one file.
+    val paths = request.files.map { File(it).path }.distinct()
+    val toCreate = paths.map(::File).filter { file ->
         if (file.isFile && file.canRead()) return@filter false
         if (request.grantWrite && file.path in outputs && !file.exists() && file.parentFile?.canWrite() == true) return@filter true
         throw IntentRefusal("this app cannot read the file ${file.path}")
     }
-    val uris = request.files.distinct().associateWith {
+    val uris = paths.associateWith {
         FileProvider.getUriForFile(context, "${context.packageName}.files", File(it))
     }
     val intent = Intent()
     request.action?.let { intent.action = it }
-    val data = request.dataFile?.let(uris::getValue) ?: request.data?.let(Uri::parse)
+    val data = request.dataFile?.let { uris.getValue(File(it).path) } ?: request.data?.let(Uri::parse)
     when {
         data != null && request.type != null -> intent.setDataAndType(data, request.type)
         data != null -> intent.data = data
@@ -134,13 +136,13 @@ private fun build(context: Context, request: IntentRequest): Built {
         is Extra.DoubleValue -> intent.putExtra(name, extra.value)
         is Extra.Flag -> intent.putExtra(name, extra.value)
         is Extra.UriValue -> intent.putExtra(name, Uri.parse(extra.value))
-        is Extra.FileValue -> intent.putExtra(name, uris.getValue(extra.path))
+        is Extra.FileValue -> intent.putExtra(name, uris.getValue(File(extra.path).path))
         is Extra.TextArray -> intent.putExtra(name, extra.values.toTypedArray())
         is Extra.TextList -> intent.putStringArrayListExtra(name, ArrayList(extra.values))
         is Extra.IntArrayValue -> intent.putExtra(name, extra.values.toIntArray())
         is Extra.LongArrayValue -> intent.putExtra(name, extra.values.toLongArray())
         is Extra.UriList -> intent.putParcelableArrayListExtra(name, ArrayList(extra.values.map(Uri::parse)))
-        is Extra.FileList -> intent.putParcelableArrayListExtra(name, ArrayList(extra.paths.map(uris::getValue)))
+        is Extra.FileList -> intent.putParcelableArrayListExtra(name, ArrayList(extra.paths.map { uris.getValue(File(it).path) }))
     }
     // The grant flags cover the data and the clip, so every file goes in the
     // clip too: a URI only in an extra would reach the other app ungranted.
@@ -346,6 +348,8 @@ class ResultActivity : Activity() {
     /** One call's wait: [shown] when this activity came up, [answer] when the reply has been read. */
     class Waiter(val directory: File) {
         val shown = CompletableDeferred<Unit>()
+        /** A result came and its reply is being read; kept here so a recreation knows it. */
+        @Volatile var replying = false
         val answer = CompletableDeferred<IntentOutcome>()
     }
 
@@ -381,30 +385,22 @@ class ResultActivity : Activity() {
         }
     }
 
-    /** Set once a result came: the reply is being read, and this activity ends only when it is. */
-    private var replying = false
-
     /**
      * Closed with no result, as by a swipe in Recents: the call answers canceled
      * rather than waiting out its timeout. A reply being read answers itself.
      */
     override fun onDestroy() {
-        if (isFinishing && !replying) waiter?.answer?.complete(IntentOutcome.Replied(IntentReply(RESULT_CANCELED)))
+        val waiter = waiter
+        if (isFinishing && waiter != null && !waiter.replying) waiter.answer.complete(IntentOutcome.Replied(IntentReply(RESULT_CANCELED)))
         super.onDestroy()
-    }
-
-    @Deprecated("Deprecated in Java")
-    override fun onBackPressed() {
-        if (!replying) @Suppress("DEPRECATION") super.onBackPressed()
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         val waiter = waiter ?: return finish()
-        replying = true
-        // While the reply is read this window is on top and invisible; touches and
-        // keys pass through it, which from Android 12 needs it fully transparent too.
-        window.addFlags(WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
-        window.attributes = window.attributes.apply { alpha = 0f }
+        waiter.replying = true
+        // Out of the way while the reply is read: the task goes behind the app
+        // that was under it, and this activity, not finished, keeps the grant.
+        moveTaskToBack(true)
         // Read before the finish, which ends the grant that came with the result.
         thread {
             val reply = runCatching { replyOf(this, resultCode, data, waiter.directory) }
