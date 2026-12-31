@@ -71,9 +71,6 @@ interface AgentBackend {
      */
     fun parseEvent(line: String, interruptSent: Boolean): HeadlessEvent
 
-    /** Who receives what the panel sends, named in its disclosures. */
-    val provider: String
-
     /**
      * Writes one user message to [out] as one line: a text block for each of
      * [texts] that is not empty, in order, then [images], each streamed from its

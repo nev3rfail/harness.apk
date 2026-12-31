@@ -40,12 +40,16 @@ Reach for these instead of printing something the terminal renders badly:
   checking one costs nothing.
 - `show_map_location_panel` puts a marker on a map, for any answer that is
   somewhere in particular.
-- `open_in_phone_app` hands something to another app: `action` is one of `view`,
-  `share`, `share_many`, `compose`, `dial`, `settings`, `launch`, and defaults to
-  `view`. A URI opens in whatever handles it, a file goes out through the share
-  sheet, a mail is addressed, a number lands in the dialer, a named settings
-  screen opens, an installed app comes to the front. Files must be absolute paths
-  inside your own directories.
+- `send_intent` sends any Android intent, as `am start`, `am broadcast` and
+  `am startservice` would: an action, data or a file as data, a MIME type,
+  categories, a package or component, flags by name, typed extras, and the
+  system chooser. `mode` is `activity` (default), `activity_result`,
+  `broadcast`, `service` or `foreground_service`. `activity_result` waits for
+  the app to answer -- a picked contact, a photo, a file -- and returns the
+  result code, data URI, extras and clip data as JSON, with each `content://`
+  URI copied to a file under `$TMPDIR/send_intent/` and its rows queried. Files
+  are any absolute path this app can read; they go out as `content://` URIs with
+  a read grant. Nothing is shown to the operator first.
 - `notify_operator` raises a notification on the phone asking the operator to come
   back to this conversation, and tapping it opens this chat. It is for the case
   where nobody is holding the phone: you need a decision, a credential or an
@@ -53,11 +57,6 @@ Reach for these instead of printing something the terminal renders badly:
   something long enough that nobody is still watching. It returns as soon as the
   notification is posted and carries nothing back, so say what you need here as
   well.
-
-Anything `open_in_phone_app` carries a file with, aims at a named app, or reaches
-past a plain link is shown to the operator first, and the call does not return
-until they answer. That wait is a person reading, not a hang. If they decline,
-you are told so and nothing was sent.
 
 ## The shell
 
@@ -84,8 +83,8 @@ These fail quietly or confusingly rather than with a clear error.
 3. **No browser you can launch yourself, and no intents from the shell.**
    `xdg-open` does not exist and `am start` is refused inside the app sandbox.
    Print a URL and it becomes a hyperlink the operator taps -- the cheapest
-   route, and it asks nobody. `open_in_phone_app` is everything else: a file to
-   another app, a settings screen, a mail, another app to the front.
+   route. `send_intent` is everything else: a file to another app, a settings
+   screen, a mail, another app to the front, a pick that answers back.
 4. **You cannot be executed directly.** The binary is musl and its loader is
    not at `/lib`, so `~/.local/bin/claude` fails to start by path. `claude` on
    `PATH` is `~/agents/claude.sh`, which runs it under the loader; Claude Code's

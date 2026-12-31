@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- send_intent sends any file the app can read, so the root is the whole
+     filesystem. Only a URI the app granted can be opened through it. -->
+<paths>
+    <root-path name="root" path="." />
+</paths>

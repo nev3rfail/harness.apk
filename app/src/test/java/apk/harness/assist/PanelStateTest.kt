@@ -129,19 +129,29 @@ class PanelStateTest {
     }
 
     @Test
-    fun `under Always an open request alone decides, so a chip turned off takes nothing`() {
+    fun `an open request alone decides, so a chip turned off takes nothing`() {
         val state = PanelState()
         // Screen text turned off, Screenshot turned off and on: the request is for the screenshot only.
         state.request = ContextRequest(text = false, shot = true)
-        assertFalse(state.takeDelivery(Delivery.Structure, always = true).take)
-        assertTrue(state.takeDelivery(Delivery.Screenshot, always = true).take)
+        assertFalse(state.takeDelivery(Delivery.Structure).take)
+        assertTrue(state.takeDelivery(Delivery.Screenshot).take)
     }
 
     @Test
-    fun `under Always with no open request every delivery is taken`() {
+    fun `with no open request nothing is taken`() {
+        assertFalse(PanelState().takeDelivery(Delivery.Structure).take)
+        assertFalse(PanelState().takeDelivery(Delivery.Screenshot).take)
+    }
+
+    @Test
+    fun `screen text turned off during the summon's request is not taken when it comes`() {
         val state = PanelState()
-        assertTrue(state.takeDelivery(Delivery.Structure, always = true).take)
-        assertFalse(state.takeDelivery(Delivery.Structure, always = false).take)
+        state.screenText = true
+        state.request = ContextRequest(text = true, shot = false)
+        state.chip(host, text = true, shot = false)
+        assertFalse(state.screenText)
+        assertFalse(state.takeDelivery(Delivery.Structure).take)
+        assertEquals(0, asked)
     }
 
     @Test

@@ -40,7 +40,7 @@ class PanelState(val sessionId: String = UUID.randomUUID().toString()) {
     var micBlocked by mutableStateOf(false)
     /** The field when the listen began; what is heard goes after it. */
     private var typedBeforeListen = ""
-    /** Whether a grant from the mic disclosure starts a listen; one for other apps' voice input does not. */
+    /** Whether a grant starts a listen: one for the panel's own mic does, one for other apps' voice input does not. */
     private var listenOnGrant = true
     /** This summon's open request for screen context; a delivery outside one is dropped. */
     var request: ContextRequest? = null
@@ -53,8 +53,6 @@ class PanelState(val sessionId: String = UUID.randomUUID().toString()) {
     var sentImages = listOf<Long>()
     /** A request for screen context got nothing: a secure app, or the screen's use turned off. */
     var nothingCame by mutableStateOf(false)
-    /** A disclosure drawn in place of the thread. */
-    var disclosure by mutableStateOf<Disclosing?>(null)
     /** On Android 11, while the app is the assistant without the microphone: other apps' voice input needs the grant. */
     var otherAppsMic by mutableStateOf(false)
     /** Whether a message went to the agent, so the conversation has a transcript to open. */
@@ -236,23 +234,19 @@ class PanelState(val sessionId: String = UUID.randomUUID().toString()) {
         run?.send(texts, images) ?: images.forEach { it.file.delete() }
     }
 
-    /**
-     * A chip asks for this summon's screen context, after the disclosure when
-     * there is no consent. A selected chip is turned off, with what it attached.
-     */
+    /** A chip asks for this summon's screen context. A selected chip is turned off, with what it attached. */
     fun chip(host: PanelHost, text: Boolean, shot: Boolean) {
+        // Off, and the open request no longer asks for it, so nothing late turns it on again.
         if (text && screenText) {
             screenText = false
             attachments = attachments.filterNot { it is Attachment.ScreenText }
+            request = request?.copy(text = false)
             return
         }
         if (shot && screenshot) {
             screenshot = false
             attachments = dropScreenshot()
-            return
-        }
-        if (!Assistant.settings(app).consented) {
-            disclosure = Disclosing.Screen(text, shot)
+            request = request?.copy(shot = false)
             return
         }
         nothingCame = false
@@ -261,33 +255,19 @@ class PanelState(val sessionId: String = UUID.randomUUID().toString()) {
         host.askContext(text, shot)
     }
 
-    /** "Allow" on the screen disclosure: consent recorded, then the request it stood in front of. */
-    fun allow(host: PanelHost) {
-        val asked = disclosure as? Disclosing.Screen ?: return
-        disclosure = null
-        Assistant.save(app, Assistant.settings(app).copy(consented = true))
-        chip(host, asked.text, asked.shot)
-    }
-
-    /** Back or the scrim: a disclosure on screen is declined, else the panel is dismissed. */
+    /** Back or the scrim: the panel is dismissed, except during an escalation. */
     fun back(host: PanelHost) {
-        when {
-            escalating -> {}
-            disclosure != null -> disclosure = null
-            else -> host.dismiss()
-        }
+        if (!escalating) host.dismiss()
     }
 
     /**
-     * Whether [delivery] is taken, and whether it closed the open request.
-     * While a request is open it alone decides, so a chip turned off stays off;
-     * with none, [always] takes every delivery.
+     * Whether [delivery] is taken, and whether it closed the open request. The
+     * open request alone decides, so a chip turned off stays off.
      */
-    fun takeDelivery(delivery: Delivery, always: Boolean): ContextOutcome {
-        val open = request?.open == true
+    fun takeDelivery(delivery: Delivery): ContextOutcome {
         val (next, outcome) = deliver(request, delivery)
         request = next
-        return outcome.copy(take = outcome.take || (!open && always))
+        return outcome
     }
 
     /** The request closed by its wait: a chip it left with nothing attached goes off. */
@@ -305,8 +285,8 @@ class PanelState(val sessionId: String = UUID.randomUUID().toString()) {
     /** An attachment's remove control: it leaves the next message with its file, and a screen one turns its chip off. */
     fun remove(attachment: Attachment) {
         when (attachment) {
-            is Attachment.ScreenText -> screenText = false
-            is Attachment.Screenshot -> { screenshot = false; attachment.file.delete() }
+            is Attachment.ScreenText -> { screenText = false; request = request?.copy(text = false) }
+            is Attachment.Screenshot -> { screenshot = false; request = request?.copy(shot = false); attachment.file.delete() }
             is Attachment.Image -> attachment.file.delete()
             is Attachment.Document -> attachment.file.delete()
         }
@@ -359,24 +339,34 @@ class PanelState(val sessionId: String = UUID.randomUUID().toString()) {
         }
     }
 
-    fun listenIfGranted() {
+    private fun holdsMic(): Boolean =
+        app.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+
+    /**
+     * A summon listens: at once with the permission, else through the
+     * platform's dialog if the app has never asked for it, listening on the
+     * grant. Once asked, a summon does not ask again; the mic button does.
+     */
+    fun listenOnSummon(host: PanelHost) {
         if (gate != Gate.Open || escalating) return
-        if (app.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) voice?.start()
+        if (holdsMic()) voice?.start()
+        else if (!Assistant.settings(app).micAsked) askMic(host, listen = true)
     }
 
-    /** The mic button: stops a listen, starts one, or shows the mic disclosure before the request. */
+    /** The mic button: stops a listen, starts one, or asks for the permission and listens on the grant. */
     fun mic(host: PanelHost) {
         when {
             listening -> voice?.stop()
-            app.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED -> voice?.start()
-            else -> disclosure = Disclosing.Mic(otherApps = false)
+            holdsMic() -> voice?.start()
+            else -> askMic(host, listen = true)
         }
     }
 
-    /** "Continue" on the mic disclosure: the host asks for the permission. */
-    fun micContinue(host: PanelHost) {
-        listenOnGrant = (disclosure as? Disclosing.Mic)?.otherApps != true
-        disclosure = null
+    /** "Allow" on the line for other apps' voice input: the permission, with no listen on the grant. */
+    fun allowOtherAppsMic(host: PanelHost) = askMic(host, listen = false)
+
+    private fun askMic(host: PanelHost, listen: Boolean) {
+        listenOnGrant = listen
         host.requestMic()
     }
 

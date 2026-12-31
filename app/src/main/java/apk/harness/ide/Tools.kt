@@ -2,11 +2,10 @@ package apk.harness.ide
 
 import apk.harness.cells.CellProblem
 import apk.harness.cells.promoteCells
-import apk.harness.intents.Handoff
-import apk.harness.intents.HandoffOutcome
-import apk.harness.intents.HandoffRefusalException
-import apk.harness.intents.confirmationNeeded
-import apk.harness.intents.handoffFor
+import apk.harness.intents.IntentOutcome
+import apk.harness.intents.IntentRequest
+import apk.harness.intents.answerOf
+import apk.harness.intents.intentRequestOf
 import apk.harness.ui.Rendered
 import apk.harness.ui.markdownBlocks
 import org.json.JSONArray
@@ -29,15 +28,9 @@ import org.json.JSONObject
  */
 class Tools(
     private val surfaces: Surfaces,
-    // Who would take a handoff, asked before the person is: the confirmation
-    // names the receiving app, and a fire nothing handles is refused as a
-    // sentence instead of thrown from inside the platform.
-    private val describeHandoff: (Handoff) -> String?,
-    private val fireHandoff: (Handoff) -> HandoffOutcome,
-    // The directories a file may be handed out of, which are the ones the agent
-    // can write. Passed in rather than read here, so everything that decides
-    // whether a handoff is allowed runs off the device too.
-    private val writable: List<String>,
+    // Sends a parsed request and says what became of it. A lambda so the
+    // reading of the request and the writing of the answer run off the device.
+    private val sendIntent: suspend (IntentRequest) -> IntentOutcome,
     private val readFile: (String) -> String,
     // A document rather than its text: only the reader knows what kind of file
     // it rendered, so the offset between the document's lines and the file's
@@ -47,8 +40,8 @@ class Tools(
      * Asks for the operator on behalf of the chat [owner], answering with the
      * name the ask was raised under, or null when that chat has gone.
      *
-     * A lambda for the reason the handoff pair are: this class takes no
-     * `Context`, so everything it decides is decided off the device.
+     * A lambda for the reason [sendIntent] is: this class takes no `Context`,
+     * so everything it decides is decided off the device.
      */
     private val callOperator: (Long, String) -> String?,
 ) {
@@ -121,33 +114,65 @@ class Tools(
             listOf("filePath"),
         ))
         .put(tool(
-            "open_in_phone_app",
-            "Hand something to another app on the phone: open a link, a place or a document " +
-                "in whatever handles it, share a file through the system share sheet, address " +
-                "a mail, put a number in the dialer, open a system settings screen, or bring " +
-                "an installed app to the front. action is one of view, share, share_many, " +
-                "compose, dial, settings, launch, and defaults to view. Anything that carries " +
-                "a file, names an app, or reaches past a plain link asks the person first.",
+            "send_intent",
+            "Send an Android intent to other apps on the phone, as `am start`, `am broadcast` " +
+                "and `am startservice` would, which the shell here cannot: open a link, a map " +
+                "or a file in another app, share through the share sheet, start any app or " +
+                "activity by component, open a settings screen, dial, send a broadcast, start " +
+                "a service. With mode activity_result it waits for the app to answer -- a " +
+                "picked contact, photo or file -- and returns the result code, the returned " +
+                "data URI, extras and clip data as JSON, with every content:// URI in it " +
+                "copied to a file under \$TMPDIR/send_intent and its rows queried. Files are " +
+                "any absolute path this app can read; they go out as content:// URIs with a " +
+                "read grant (to a broadcast or service only when package or component names " +
+                "it; from Android 8 a broadcast's grant ends with the call, a service's lasts until the phone " +
+                "restarts). Nothing is shown to " +
+                "the operator first. Android 10 and later may drop an activity started while " +
+                "this app is neither on screen nor the phone's assistant; an activity-mode " +
+                "answer says when that was so.",
             JSONObject()
-                .put("action", string(
-                    "What to do: view, share, share_many, compose, dial, settings, launch."
+                .put("mode", string(
+                    "activity (default; answers what took it), activity_result (waits for the " +
+                        "result), broadcast (ordered; answers the result code, data and " +
+                        "extras the receivers left), service, foreground_service."
                 ))
-                .put("uri", string("For view, compose and dial: the URI to hand over."))
-                .put("mime_type", string("For share and share_many: what the content is."))
+                .put("action", string("The action, as android.intent.action.VIEW."))
+                .put("data", string("The data URI. Not file://, which Android refuses to send: use data_file."))
+                .put("data_file", string(
+                    "An absolute path sent as the data, as a content:// URI with a grant. Not with data."
+                ))
+                .put("type", string("The MIME type."))
+                .put("categories", stringArray("Categories, as android.intent.category.BROWSABLE."))
+                .put("package", string("Limit it to one installed app, by package name."))
+                .put("component", string("package/class, the class absolute or starting with a dot."))
+                .put("flags", JSONObject()
+                    .put("type", "array")
+                    .put("items", JSONObject().put("type", JSONArray().put("string").put("integer")))
+                    .put("description",
+                        "Intent flags by constant name, as FLAG_ACTIVITY_CLEAR_TOP, or as " +
+                            "integers. An activity start always has FLAG_ACTIVITY_NEW_TASK; " +
+                            "activity_result never does."))
                 .put("extras", JSONObject()
                     .put("type", "object")
                     .put("description",
-                        "Values the receiving app reads by name: text, subject, to for a " +
-                            "mail or a share; screen for settings, one of developer, " +
-                            "app_details, battery. Strings, numbers, booleans and string " +
-                            "lists only."))
-                .put("package", string("Aim it at one installed app, by package name."))
-                .put("files", JSONObject()
-                    .put("type", "array")
-                    .put("items", JSONObject().put("type", "string"))
-                    .put("description",
-                        "Absolute paths inside this app's own directories. Anywhere else is " +
-                            "refused.")),
+                        "Name to value. A string, boolean, whole number (int, or long past " +
+                            "int's range; 2.0 counts as whole), other number (double) or array of strings " +
+                            "(String[]) is sent as that type. Anything else is " +
+                            "{\"type\": T, \"value\": V}, T one of string, int, long, float, " +
+                            "double, boolean, uri, file, string_array, string_list, " +
+                            "int_array, long_array, uri_list, file_list (the lists are " +
+                            "ArrayLists; file is an absolute path sent as a content:// URI " +
+                            "with a grant, as for EXTRA_STREAM). No nested bundles."))
+                .put("chooser", JSONObject().put("type", "boolean").put("description",
+                    "Send an activity through the system chooser, the share sheet for a SEND."))
+                .put("grant_write", JSONObject().put("type", "boolean").put("description",
+                    "Grant write as well as read on the files, as for a camera's EXTRA_OUTPUT; " +
+                        "a file extra that does not exist yet is created empty when its directory " +
+                        "is writable, and deleted again, still empty, when nothing took the intent or " +
+                        "its result was not ok (kept after a timeout, when the app may still write it)."))
+                .put("timeout_seconds", number(
+                    "How long activity_result and broadcast wait, 1 to 3600; default 120."
+                )),
             emptyList(),
         ))
         .put(tool(
@@ -237,7 +262,7 @@ class Tools(
                 textContent("Showing the map")
             }
 
-            "open_in_phone_app" -> openInPhoneApp(arguments, owner)
+            "send_intent" -> sendIntentCall(arguments)
 
             "notify_operator" -> notifyOperator(arguments, owner)
 
@@ -259,43 +284,19 @@ class Tools(
         "\n" + problem.line?.let { "line ${it + 1}: " }.orEmpty() + problem.reason
     }
 
-    /**
-     * Hands something to another app, once whoever has to see it first has.
-     *
-     * Three things happen in order, and the order is the point: the request is
-     * checked into a [Handoff] before anything Android exists, the receiving app
-     * is resolved so the person is asked about a named app rather than about
-     * *an* app, and only then does the fire happen.
-     */
-    private suspend fun openInPhoneApp(arguments: JSONObject, owner: Long): JSONObject {
-        val handoff = handoffFor(arguments, writable).getOrElse {
-            return errorContent((it as HandoffRefusalException).refusal.reason)
-        }
-        val app = describeHandoff(handoff) ?: return errorContent(NOTHING_HANDLES_IT)
-
-        if (confirmationNeeded(handoff)) {
-            val asked = Surface.Handoff(handoff, app)
-            surfaces.show(asked, owner)
-            // The agent asked and a person said no, which is an answer to the
-            // question rather than a failure to carry it out.
-            if (!asked.decision.await()) return textContent(DECLINED)
-        }
-
-        return when (val outcome = fireHandoff(handoff)) {
-            is HandoffOutcome.Started -> textContent("${outcome.app} took it")
-            HandoffOutcome.NoHandler -> errorContent(NOTHING_HANDLES_IT)
-            HandoffOutcome.Declined -> textContent(DECLINED)
-            is HandoffOutcome.Failed -> errorContent(outcome.reason)
-        }
+    /** Reads the request, sends it, and answers with what became of it; a request refused is never sent. */
+    private suspend fun sendIntentCall(arguments: JSONObject): JSONObject {
+        val request = intentRequestOf(arguments).getOrElse { return errorContent(it.message.orEmpty()) }
+        val (text, error) = answerOf(sendIntent(request))
+        return if (error) errorContent(text) else textContent(text)
     }
 
     /**
      * Raises a notification asking for the operator, and answers with the name it
      * went out under.
      *
-     * The name comes back from [callOperator] rather than being assumed, the way
-     * a handoff answers with the app that took it: an agent that knows which chat
-     * it just named can say so in the conversation.
+     * The name comes back from [callOperator] rather than being assumed: an
+     * agent that knows which chat it just named can say so in the conversation.
      *
      * Over-long is cut rather than refused. A refusal costs a round trip to fix
      * something the person cannot see the difference in, since the shade shows
@@ -353,15 +354,15 @@ class Tools(
     private fun number(description: String) =
         JSONObject().put("type", "number").put("description", description)
 
+    private fun stringArray(description: String) = JSONObject()
+        .put("type", "array")
+        .put("items", JSONObject().put("type", "string"))
+        .put("description", description)
+
     private companion object {
         const val DEFAULT_ZOOM = 14.0
 
         /** What a notification draws before the shade cuts it off anyway. */
         const val MESSAGE_LIMIT = 240
-
-        /** The same sentence whether nothing resolved or nothing took it. */
-        const val NOTHING_HANDLES_IT = "nothing on this device handles that"
-
-        const val DECLINED = "The operator declined"
     }
 }
