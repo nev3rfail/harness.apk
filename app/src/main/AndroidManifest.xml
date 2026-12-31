@@ -24,8 +24,9 @@
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" />
 
-    <!-- The panel's microphone, asked for from its mic button after the panel's
-         own disclosure, never from a summon. -->
+    <!-- The panel's microphone: asked for by the first summon, and by the mic
+         button while it is not granted. -->
+
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
     <application

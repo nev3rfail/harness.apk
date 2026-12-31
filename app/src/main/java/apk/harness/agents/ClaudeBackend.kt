@@ -59,8 +59,6 @@ object ClaudeBackend : AgentBackend {
 
     override fun parseEvent(line: String, interruptSent: Boolean): HeadlessEvent = parseClaudeEvent(line, interruptSent)
 
-    override val provider: String = "Anthropic"
-
     override fun writeMessage(out: OutputStream, texts: List<String>, images: List<HeadlessImage>) =
         writeClaudeMessage(out, texts, images)
 
