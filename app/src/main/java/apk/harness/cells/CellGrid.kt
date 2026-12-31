@@ -8,11 +8,15 @@ package apk.harness.cells
  * because a renderer draws the two differently -- the value is the cell, the
  * mark is what sits beside it -- and because a table block that has no
  * provenance at all supplies an empty [marks] and nothing else.
+ *
+ * [rowLines] is the source lines of each row in [rows], in the same order, so a
+ * row drawn in sorted order is still matched to the lines it came from.
  */
 data class CellGrid(
     val header: List<String>,
     val rows: List<List<String>>,
     val marks: List<List<Provenance?>>,
+    val rowLines: List<IntRange?> = emptyList(),
 )
 
 /**
@@ -54,6 +58,7 @@ fun gridOf(cell: Cell, rows: List<CellRow>): CellGrid {
         header = columns,
         rows = sorted.map { row -> columns.map { textOf(row.fields[it]) } },
         marks = sorted.map { row -> columns.map { markFor(cell.kind, it, row) } },
+        rowLines = sorted.map { it.lines },
     )
 }
 

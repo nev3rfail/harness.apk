@@ -54,11 +54,16 @@ sealed interface Provenance {
  *
  * [provenance] is per field. [blanket] is a bare `source = ...`, which covers
  * every factual field the row does not name individually.
+ *
+ * [lines] is where the row's `[[rows]]` entry sits: in the fence body as the
+ * parser reads it, in the document once [promoteCells] has placed the cell. It
+ * is what a selected row reports, and null for a row nothing parsed.
  */
 data class CellRow(
     val fields: Map<String, CellValue>,
     val provenance: Map<String, Provenance> = emptyMap(),
     val blanket: Provenance? = null,
+    val lines: IntRange? = null,
 ) {
     /** What vouches for [field], naming the field itself before the blanket. */
     fun provenanceOf(field: String): Provenance? = provenance[field] ?: blanket

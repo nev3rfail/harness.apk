@@ -1,22 +1,29 @@
 package apk.harness.ui
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -25,11 +32,17 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextIndent
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import apk.harness.cells.CellRow
 import apk.harness.cells.promoteCells
 import apk.harness.cells.rowsById
 import apk.harness.cells.rowsFor
@@ -48,15 +61,71 @@ import com.mikepenz.markdown.compose.components.MarkdownComponents
 import com.mikepenz.markdown.compose.components.markdownComponents
 import com.mikepenz.markdown.m3.Markdown
 import com.mikepenz.markdown.m3.markdownTypography
+import com.mikepenz.markdown.model.MarkdownAnnotator
 import com.mikepenz.markdown.model.MarkdownTypography
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.intellij.markdown.MarkdownElementTypes
 import org.intellij.markdown.MarkdownTokenTypes
 import org.intellij.markdown.ast.findChildOfType
 import org.intellij.markdown.ast.getTextInNode
 
 /**
+ * A document split and read, ready to draw.
+ *
+ * Everything here is plain data over the source, so the panel builds it off the
+ * main thread. [pieces] is what a list draws; [rows] resolves a view to the cell
+ * it names, built once for the document rather than by each widget searching
+ * the document it sits in; [byLine] finds an item by the line it begins on
+ * rather than by walking the tree on every touch.
+ *
+ * [lineStarts] is where each body line of each fence starts in its text, so a
+ * piece is cut out of the fence without splitting the whole of it again, and
+ * [widest] is each fence's longest line, which every piece of it is laid out as
+ * wide as.
+ */
+class Prepared(
+    val blocks: List<Spanned>,
+    val rows: Map<String, List<CellRow>>,
+    val byLine: List<Map<Int, Item>>,
+    val pieces: List<Piece>,
+    val lineStarts: Map<Int, IntArray>,
+    val widest: Map<Int, String>,
+)
+
+/** [content] split, its cells promoted, and its fences cut into pieces. */
+fun prepare(content: String): Prepared {
+    val blocks = promoteCells(markdownBlocks(content)).blocks
+    val fences = blocks.withIndex().mapNotNull { (index, spanned) ->
+        (spanned.block as? MarkdownBlock.Code)?.let { index to it.text }
+    }
+    return Prepared(
+        blocks = blocks,
+        rows = rowsById(blocks.mapNotNull { (it.block as? MarkdownBlock.Widget)?.cell }),
+        byLine = blocks.map { itemsByLine(it.items) },
+        pieces = piecesOf(blocks),
+        lineStarts = fences.associate { (index, text) -> index to lineStartsOf(text) },
+        // ponytail: the longest line by characters, which is the widest in a
+        // monospace font unless tabs or wide glyphs are in play; measure each
+        // line if a fence ever scrolls short of its end.
+        widest = fences.associate { (index, text) -> index to (text.lineSequence().maxByOrNull { it.length } ?: "") },
+    )
+}
+
+/** Where each line of [text] starts. */
+private fun lineStartsOf(text: String): IntArray {
+    val starts = IntArray(bodyLineCount(text))
+    var line = 1
+    text.forEachIndexed { at, char -> if (char == '\n') starts[line++] = at + 1 }
+    return starts
+}
+
+/**
  * Markdown the agent asked to have rendered: headings, emphasis, lists, quotes,
  * links and code from the renderer, and tables drawn here because it has none.
+ *
+ * A column of every piece, for a document short enough to be drawn whole inside
+ * a list of its own. The document panel draws [LazyMarkdownDocument] instead.
  *
  * [selected] is in the document's own source lines, and every block whose lines
  * it covers draws as selected. A fence is the exception: it is handed the body
@@ -70,10 +139,10 @@ import org.intellij.markdown.ast.getTextInNode
  * because that is the only state a tap has a meaning in, and a document whose
  * links stopped opening would be a poor price for one that has none.
  *
- * A list is the second block to answer below its own level. Each of its items is
- * drawn in a box of its own and reports where it was laid out, so a touch
- * resolves to the deepest item that contains it and each item the selection
- * covers whole draws its own background.
+ * A list and a table answer below their own level. Each list item and each
+ * table row is drawn in a box of its own and reports where it was laid out, so
+ * a touch resolves to the deepest one that contains it and each one the
+ * selection covers whole draws its own background.
  *
  * [openExternal] is what a cell's source mark hands its reference to. It comes
  * from here rather than from the cell because a document is the smallest thing
@@ -90,122 +159,259 @@ fun MarkdownDocument(
     openExternal: ((String) -> kotlin.Unit)? = null,
     hardBreaks: Boolean = false,
 ) {
-    val blocks = remember(content) { promoteCells(markdownBlocks(content)).blocks }
-    // A view names a cell elsewhere in the document, so the whole block list is
-    // what resolves it. Built once here and handed to each widget, rather than
-    // each widget searching the document it sits in.
-    val rows = remember(blocks) {
-        rowsById(blocks.mapNotNull { (it.block as? MarkdownBlock.Widget)?.cell })
+    val prepared = remember(content) { prepare(content) }
+    val drawing = rememberDrawing(prepared, selected, onPoint, openExternal, hardBreaks)
+    Column(modifier = modifier) {
+        prepared.pieces.forEach { drawing.Draw(it) }
     }
+}
+
+/**
+ * [MarkdownDocument] as a lazy list over [prepared]'s pieces, which composes and
+ * lays out only what is on screen. [state] is the caller's, so a document comes
+ * back where it was left.
+ */
+@Composable
+fun LazyMarkdownDocument(
+    prepared: Prepared,
+    state: LazyListState,
+    modifier: Modifier = Modifier,
+    contentPadding: PaddingValues = PaddingValues(),
+    selected: IntRange? = null,
+    onPoint: ((Unit, anchoring: Boolean) -> kotlin.Unit)? = null,
+    openExternal: ((String) -> kotlin.Unit)? = null,
+) {
+    val drawing = rememberDrawing(prepared, selected, onPoint, openExternal, hardBreaks = false)
+    LazyColumn(modifier = modifier, state = state, contentPadding = contentPadding) {
+        items(prepared.pieces.size) { drawing.Draw(prepared.pieces[it]) }
+    }
+}
+
+/**
+ * What every piece of one document is drawn with: the selection, the handlers,
+ * the styles, and what the document remembers between touches.
+ */
+@Composable
+private fun rememberDrawing(
+    prepared: Prepared,
+    selected: IntRange?,
+    onPoint: ((Unit, anchoring: Boolean) -> kotlin.Unit)?,
+    openExternal: ((String) -> kotlin.Unit)?,
+    hardBreaks: Boolean,
+): Drawing {
     // A gesture outlives the composition that started it, so the handler is
     // taken as it is when the touch lands rather than as it was then. Without
     // this a tap would extend from the selection two taps ago.
-    val point by rememberUpdatedState(onPoint)
+    val point = rememberUpdatedState(onPoint)
     // Whether a tap means anything, read the same way and for a second reason:
     // a pointer input node whose keys are unchanged is reused as it stands,
     // handler and all, so a modifier that swapped one gesture block for another
     // on the same key would leave the block installed first running for good.
     // One block that reads this is the only shape that answers a selection
     // arriving and going away.
-    val holding by rememberUpdatedState(selected != null)
-    val highlight = MaterialTheme.colorScheme.primary.copy(alpha = SELECTION_ALPHA)
-    // A newline inside a paragraph separates two words rather than two lines,
-    // unless [hardBreaks] asks for each to be a line break.
-    val lineBreaks = lineBreakAnnotator(hardBreaks)
-    // Where each item and each block was drawn. Plain maps rather than state:
-    // only a touch reads them, and a bound that moved changes nothing that is
-    // drawn until the next touch asks. The map instance outlives every
-    // recomposition, so a pointer handler installed once still reads the latest
-    // bounds through it.
-    val itemBounds = remember(content) { mutableMapOf<Int, Rect>() }
-    val blockTops = remember(content) { mutableMapOf<Int, Float>() }
-    // One index per block, so an item is found by the line it begins on rather
-    // than by walking the tree on every touch.
-    val byLine = remember(blocks) { blocks.map { itemsByLine(it.items) } }
-    val typography = markdownTypography(
-        h1 = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
-        h2 = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
-        h3 = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-        text = MaterialTheme.typography.bodyMedium,
-        paragraph = MaterialTheme.typography.bodyMedium
-            .copy(textIndent = TextIndent(firstLine = PARAGRAPH_INDENT)),
-        ordered = MaterialTheme.typography.bodyMedium,
-        bullet = MaterialTheme.typography.bodyMedium,
-        list = MaterialTheme.typography.bodyMedium,
-        quote = MaterialTheme.typography.bodyMedium,
-        code = MaterialTheme.typography.bodySmall,
-    )
-
-    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(BLOCK_GAP)) {
-        blocks.forEachIndexed { index, spanned ->
-            val unit = unitOf(index, spanned)
-            val covered = spanned.lines.inside(selected)
-            // Every block that answers whole is pointed at and drawn the same
-            // way, so the modifier is built once here and handed to whichever
-            // renderer draws the block. A fence is the one that does not take it.
-            val whole = Modifier
-                .fillMaxWidth()
-                .onGloballyPositioned { blockTops[index] = it.boundsInRoot().top }
-                .then(if (covered) Modifier.background(highlight) else Modifier)
-                .then(
-                    if (onPoint == null) Modifier
-                    else Modifier.pointAhead(unit, { holding }) { held, at ->
-                        // The touch arrives in the block's own coordinates and
-                        // the bounds are recorded in the root's, so the two meet
-                        // with one addition rather than a guess about which
-                        // space a nested item reports in.
-                        val y = (blockTops[index] ?: 0f) + at.y
-                        val item = itemAt(spanned.items, itemBounds, y)
-                        point?.invoke(if (item == null) unit else itemUnit(index, item), held)
-                    }
-                )
-
-            when (val block = spanned.block) {
-                is MarkdownBlock.Prose -> Markdown(
-                    content = block.text,
-                    typography = typography,
-                    annotator = lineBreaks,
-                    // The components close over the selection, and the block is
-                    // redrawn when the selection changes anyway, so they are
-                    // built here rather than remembered against it.
-                    components = listComponents(
-                        firstLine = spanned.lines.first,
-                        itemFor = { line -> byLine[index][line] },
-                        selected = selected,
-                        blockCovered = covered,
-                        highlight = highlight,
-                        record = { line, bounds -> itemBounds[line] = bounds },
-                    ),
-                    modifier = whole,
-                )
-                // Markdown's own table carries no provenance, so it is the same
-                // grid a cell draws with nothing to put beside its values.
-                is MarkdownBlock.Table -> Grid(
-                    header = block.header,
-                    rows = block.rows,
-                    marks = emptyList(),
-                    modifier = whole,
-                )
-                // A fence answers per line rather than whole, so it takes the
-                // touches itself and is told the selection in its own numbering.
-                is MarkdownBlock.Code -> CodeFence(
-                    language = block.language,
-                    code = block.text,
-                    selected = selected?.let { bodyLinesOf(spanned, it) },
-                    onPointLine = onPoint?.let { report ->
-                        { line, anchoring -> report(fenceUnit(index, spanned, line), anchoring) }
-                    },
-                )
-                // A widget is a block, so its renderer takes `whole` and answers
-                // a long press and a tap the way a paragraph does.
-                is MarkdownBlock.Widget -> CellBody(
-                    cell = block.cell,
-                    rows = rowsFor(block.cell, rows),
-                    modifier = whole,
-                    openExternal = openExternal,
-                )
-            }
+    val holding = rememberUpdatedState(selected != null)
+    val accent = MaterialTheme.colorScheme.primary
+    // Each fence's tokens, worked out once per document and off the main
+    // thread. A piece draws plain until its fence's arrive: a fence large
+    // enough for the tokenizing to be noticeable is a fence large enough that
+    // waiting to draw it would be worse.
+    var tokens by remember(prepared) { mutableStateOf(emptyMap<Int, List<Token>>()) }
+    LaunchedEffect(prepared) {
+        tokens = withContext(Dispatchers.Default) {
+            prepared.blocks.withIndex().mapNotNull { (index, spanned) ->
+                (spanned.block as? MarkdownBlock.Code)?.let { code ->
+                    grammarFor(code.language)?.let { index to tokenize(code.text, it) }
+                }
+            }.toMap()
         }
+    }
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    return Drawing(
+        prepared = prepared,
+        selected = selected,
+        point = point,
+        holding = holding,
+        pointing = onPoint != null,
+        openExternal = openExternal,
+        highlight = accent.copy(alpha = SELECTION_ALPHA),
+        palette = remember(accent) { paletteOf(accent) },
+        tokens = tokens,
+        // A newline inside a paragraph separates two words rather than two
+        // lines, unless [hardBreaks] asks for each to be a line break.
+        lineBreaks = lineBreakAnnotator(hardBreaks),
+        typography = markdownTypography(
+            h1 = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
+            h2 = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
+            h3 = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+            text = MaterialTheme.typography.bodyMedium,
+            paragraph = MaterialTheme.typography.bodyMedium
+                .copy(textIndent = TextIndent(firstLine = PARAGRAPH_INDENT)),
+            ordered = MaterialTheme.typography.bodyMedium,
+            bullet = MaterialTheme.typography.bodyMedium,
+            list = MaterialTheme.typography.bodyMedium,
+            quote = MaterialTheme.typography.bodyMedium,
+            code = MaterialTheme.typography.bodySmall,
+        ),
+        // Where each item and each block was drawn. Plain maps rather than
+        // state: only a touch reads them, and a bound that moved changes nothing
+        // that is drawn until the next touch asks. The map instances outlive
+        // every recomposition, so a pointer handler installed once still reads
+        // the latest bounds through them. Item bounds are kept per block: a
+        // table view draws rows another cell draws too, under the same lines.
+        itemBounds = remember(prepared) { mutableMapOf() },
+        blockTops = remember(prepared) { mutableMapOf() },
+        // One horizontal scroll per fence, shared by its pieces, and the width
+        // each of its pieces lays its code out at, measured the first time a
+        // piece of it is drawn.
+        fenceScrolls = remember(prepared) { mutableMapOf() },
+        fenceWidths = remember(prepared, density) { mutableMapOf() },
+        measurer = measurer,
+        density = density,
+    )
+}
+
+/** The state [rememberDrawing] gathers, and how one piece is drawn with it. */
+private class Drawing(
+    val prepared: Prepared,
+    val selected: IntRange?,
+    val point: State<((Unit, Boolean) -> kotlin.Unit)?>,
+    val holding: State<Boolean>,
+    val pointing: Boolean,
+    val openExternal: ((String) -> kotlin.Unit)?,
+    val highlight: Color,
+    val palette: Palette,
+    val tokens: Map<Int, List<Token>>,
+    val lineBreaks: MarkdownAnnotator,
+    val typography: MarkdownTypography,
+    val itemBounds: MutableMap<Int, MutableMap<Int, Rect>>,
+    val blockTops: MutableMap<Int, Float>,
+    val fenceScrolls: MutableMap<Int, ScrollState>,
+    val fenceWidths: MutableMap<Int, Dp>,
+    val measurer: TextMeasurer,
+    val density: Density,
+) {
+    private fun boundsOf(block: Int) = itemBounds.getOrPut(block) { mutableMapOf() }
+
+    @Composable
+    fun Draw(piece: Piece) {
+        val index = piece.block
+        val spanned = prepared.blocks[index]
+        val block = spanned.block
+        if (block is MarkdownBlock.Code) {
+            Fence(piece, spanned, block)
+            return
+        }
+        val unit = unitOf(index, spanned)
+        val covered = spanned.lines.inside(selected)
+        // Every block that answers whole is pointed at and drawn the same way,
+        // so the modifier is built once here and handed to whichever renderer
+        // draws the block. The gap after it is outside everything else, so it
+        // is neither drawn as selected nor counted in where the block is.
+        val whole = Modifier
+            .padding(bottom = BLOCK_GAP)
+            .fillMaxWidth()
+            .onGloballyPositioned { blockTops[index] = it.boundsInRoot().top }
+            .then(if (covered) Modifier.background(highlight) else Modifier)
+            .then(
+                if (!pointing) Modifier
+                else Modifier.pointAhead(unit, { holding.value }) { held, at ->
+                    // The touch arrives in the block's own coordinates and the
+                    // bounds are recorded in the root's, so the two meet with
+                    // one addition rather than a guess about which space a
+                    // nested item reports in.
+                    val y = (blockTops[index] ?: 0f) + at.y
+                    val item = itemAt(spanned.items, boundsOf(index), y)
+                    point.value?.invoke(if (item == null) unit else itemUnit(index, item), held)
+                }
+            )
+        // A table row draws its own background when the selection covers it.
+        // Rows paint their own surface, so a whole table's highlight is drawn
+        // on each row as well as behind them. [line] is the header for null.
+        val row = { lines: IntRange? ->
+            val marked = covered || (lines != null && lines.inside(selected))
+            Modifier
+                .then(if (marked) Modifier.background(highlight) else Modifier)
+                .then(
+                    if (lines == null) Modifier
+                    else Modifier.onGloballyPositioned { boundsOf(index)[lines.first] = it.boundsInRoot() }
+                )
+        }
+
+        when (block) {
+            is MarkdownBlock.Prose -> Markdown(
+                content = block.text,
+                typography = typography,
+                annotator = lineBreaks,
+                // The components close over the selection, and the block is
+                // redrawn when the selection changes anyway, so they are built
+                // here rather than remembered against it.
+                components = listComponents(
+                    firstLine = spanned.lines.first,
+                    itemFor = { line -> prepared.byLine[index][line] },
+                    selected = selected,
+                    blockCovered = covered,
+                    highlight = highlight,
+                    record = { line, bounds -> boundsOf(index)[line] = bounds },
+                ),
+                modifier = whole,
+            )
+            // Markdown's own table carries no provenance, so it is the same grid
+            // a cell draws with nothing to put beside its values. Its rows are
+            // its items, in order, after the header.
+            is MarkdownBlock.Table -> Grid(
+                header = block.header,
+                rows = block.rows,
+                marks = emptyList(),
+                modifier = whole,
+                rowModifier = { line -> row(if (line == 0) null else spanned.items.getOrNull(line - 1)?.lines) },
+            )
+            // A widget is a block, so its renderer takes `whole` and answers a
+            // long press and a tap the way a paragraph does.
+            is MarkdownBlock.Widget -> CellBody(
+                cell = block.cell,
+                rows = rowsFor(block.cell, prepared.rows),
+                modifier = whole,
+                openExternal = openExternal,
+                rowModifier = row,
+            )
+            is MarkdownBlock.Code -> {}
+        }
+    }
+
+    /**
+     * One piece of a fence. A fence answers per line rather than whole, so it
+     * takes the touches itself and is told the selection in its own numbering.
+     */
+    @Composable
+    private fun Fence(piece: Piece, spanned: Spanned, block: MarkdownBlock.Code) {
+        val index = piece.block
+        val body = piece.body ?: return
+        val starts = prepared.lineStarts.getValue(index)
+        val from = starts[body.first]
+        val to = starts.getOrNull(body.last + 1)?.minus(1) ?: block.text.length
+        val fenceTokens = tokens[index]
+        val code = remember(block.text, body, fenceTokens, palette) {
+            colourSlice(block.text, fenceTokens, from, to, palette)
+        }
+        val closes = body.last == starts.lastIndex
+        CodeFence(
+            code = code,
+            firstLine = body.first,
+            numberWidth = starts.size.toString().length,
+            codeWidth = fenceWidths.getOrPut(index) {
+                val widest = prepared.widest.getValue(index)
+                with(density) { measurer.measure(widest, CodeStyle, softWrap = false).size.width.toDp() }
+            },
+            scroll = fenceScrolls.getOrPut(index) { ScrollState(0) },
+            opens = body.first == 0,
+            closes = closes,
+            modifier = if (closes) Modifier.padding(bottom = BLOCK_GAP) else Modifier,
+            selected = pieceLinesOf(selected?.let { bodyLinesOf(spanned, it) }, body),
+            onPointLine = if (!pointing) null else { line, anchoring ->
+                point.value?.invoke(fenceUnit(index, spanned, body.first + line), anchoring)
+            },
+        )
     }
 }
 

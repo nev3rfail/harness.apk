@@ -1,5 +1,6 @@
 package apk.harness.cells
 
+import apk.harness.ui.Item
 import apk.harness.ui.MarkdownBlock
 import apk.harness.ui.Spanned
 
@@ -18,6 +19,14 @@ data class Promotion(val blocks: List<Spanned>, val problems: List<CellProblem>)
  * [MarkdownBlock.Widget]; one that does not stays the code block it arrived as,
  * with the reason under its own source. Everything else is passed through
  * untouched.
+ *
+ * A cell's rows are placed in the document: the lines a row carries from the
+ * parser are lines of the fence body, which starts one line after the fence
+ * opens. A table widget's items are the rows it draws, one leaf each, so a row
+ * is pointed at the way a list item is. A view draws another cell's rows, and
+ * its items are that cell's lines, which are the lines that say what the row
+ * is. A map's rows are cards in a carousel that share one band of the screen,
+ * so a map has none and answers whole.
  */
 fun promoteCells(blocks: List<Spanned>): Promotion {
     // Parse first, so `from` resolves against every id in the document rather
@@ -26,7 +35,9 @@ fun promoteCells(blocks: List<Spanned>): Promotion {
         val block = spanned.block
         val kind = (block as? MarkdownBlock.Code)?.language
             ?.let { label -> CellKind.entries.firstOrNull { it.label == label } }
-        spanned to kind?.let { parseCell(it, block.text) }
+        spanned to kind?.let { label ->
+            parseCell(label, block.text).map { cell -> inDocument(cell, spanned.lines.first + 1) }
+        }
     }
     val ids = rowsById(parsed.mapNotNull { it.second?.getOrNull() })
     val claimed = mutableSetOf<String>()
@@ -39,7 +50,10 @@ fun promoteCells(blocks: List<Spanned>): Promotion {
             if (cell == null) listOf(result.problem)
             else checkCell(cell, ids) + duplicateProblems(cell, claimed)
         if (cell != null && found.isEmpty()) {
-            Spanned(MarkdownBlock.Widget(cell), spanned.lines)
+            val items =
+                if (cell.kind != CellKind.Table) emptyList()
+                else rowsFor(cell, ids).mapNotNull { row -> row.lines?.let { Item(it, emptyList()) } }
+            Spanned(MarkdownBlock.Widget(cell), spanned.lines, items)
         } else {
             // A parser position is a line inside the body, and a body starts one
             // line after the fence's opening line. A checker problem has no line
@@ -56,6 +70,10 @@ fun promoteCells(blocks: List<Spanned>): Promotion {
     }
     return Promotion(out, problems)
 }
+
+/** [cell] with each row's lines moved from its body to the document, whose body starts at [body]. */
+private fun inDocument(cell: Cell, body: Int): Cell =
+    cell.copy(rows = cell.rows.map { row -> row.copy(lines = row.lines?.let { (it.first + body)..(it.last + body) }) })
 
 /**
  * Whether [cell] is the second in the document to claim its id.

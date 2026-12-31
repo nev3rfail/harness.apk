@@ -39,6 +39,10 @@ import apk.harness.cells.tabSeparated
  * selected and pointed at the way a paragraph is. [openExternal] is what a
  * source mark hands its reference to; without one a source is named but not
  * followed.
+ *
+ * [rowModifier] is what a table draws each of its rows with, given the row's
+ * source lines, or null for the header: it is how a row is marked as selected
+ * and says where it was laid out. A map's rows are not drawn as rows.
  */
 @Composable
 fun CellBody(
@@ -46,9 +50,10 @@ fun CellBody(
     rows: List<CellRow>,
     modifier: Modifier = Modifier,
     openExternal: ((String) -> Unit)? = null,
+    rowModifier: (IntRange?) -> Modifier = { Modifier },
 ) {
     when (cell.kind) {
-        CellKind.Table -> CellTable(cell, rows, modifier, openExternal)
+        CellKind.Table -> CellTable(cell, rows, modifier, openExternal, rowModifier)
         CellKind.Map -> CellMapBody(cell, rows, modifier, openExternal)
     }
 }
@@ -59,6 +64,7 @@ private fun CellTable(
     rows: List<CellRow>,
     modifier: Modifier,
     openExternal: ((String) -> Unit)?,
+    rowModifier: (IntRange?) -> Modifier,
 ) {
     val grid = remember(cell, rows) { gridOf(cell, rows) }
     val clipboard = LocalClipboardManager.current
@@ -81,7 +87,13 @@ private fun CellTable(
                 Text("Copy")
             }
         }
-        Grid(grid.header, grid.rows, grid.marks, openExternal = openExternal)
+        Grid(
+            grid.header,
+            grid.rows,
+            grid.marks,
+            openExternal = openExternal,
+            rowModifier = { line -> rowModifier(if (line == 0) null else grid.rowLines.getOrNull(line - 1)) },
+        )
     }
 }
 
@@ -95,6 +107,9 @@ private fun CellTable(
  *
  * Each column is as wide as its widest cell, so columns line up and the whole
  * table scrolls sideways rather than wrapping into nonsense.
+ *
+ * [rowModifier] is applied to each drawn row over its own background, by the
+ * row's position: 0 for the header, then the rows in order.
  */
 @Composable
 internal fun Grid(
@@ -103,6 +118,7 @@ internal fun Grid(
     marks: List<List<Provenance?>>,
     modifier: Modifier = Modifier,
     openExternal: ((String) -> Unit)? = null,
+    rowModifier: (Int) -> Modifier = { Modifier },
 ) {
     val lines = listOf(header) + rows
     val columns = lines.maxOfOrNull { it.size } ?: return
@@ -126,10 +142,12 @@ internal fun Grid(
         lines.forEachIndexed { line, cells ->
             val heading = line == 0
             Row(
-                modifier = Modifier.background(
-                    if (heading) MaterialTheme.colorScheme.surfaceVariant
-                    else MaterialTheme.colorScheme.surface
-                ),
+                modifier = Modifier
+                    .background(
+                        if (heading) MaterialTheme.colorScheme.surfaceVariant
+                        else MaterialTheme.colorScheme.surface
+                    )
+                    .then(rowModifier(line)),
             ) {
                 widths.forEachIndexed { column, width ->
                     Row(

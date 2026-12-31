@@ -33,7 +33,7 @@ private val LINE_PREFIX = Regex("""^Line (\d+):""")
  * only diagnostic the operator gets.
  */
 fun parseCell(kind: CellKind, body: String): Result<Cell> = try {
-    Result.success(cellOf(kind, TomlParser(TomlInputConfig()).parseString(body).children))
+    Result.success(cellOf(kind, TomlParser(TomlInputConfig()).parseString(body).children, body.lines()))
 } catch (refusal: CellProblemException) {
     Result.failure(refusal)
 } catch (thrown: Exception) {
@@ -50,7 +50,7 @@ fun parseCell(kind: CellKind, body: String): Result<Cell> = try {
  * the rows, and anything else is refused: a section under another name means
  * nothing here, and a table means somebody nested where nesting has no reading.
  */
-private fun cellOf(kind: CellKind, nodes: List<TomlNode>): Cell {
+private fun cellOf(kind: CellKind, nodes: List<TomlNode>, body: List<String>): Cell {
     val attributes = mutableMapOf<String, CellValue>()
     var rows = emptyList<CellRow>()
 
@@ -59,7 +59,7 @@ private fun cellOf(kind: CellKind, nodes: List<TomlNode>): Cell {
         when {
             pair != null -> attributes += pair
             node is TomlTable && node.type == TableType.ARRAY ->
-                if (node.name == ROWS) rows = rowsOf(node)
+                if (node.name == ROWS) rows = rowsOf(node, body)
                 else refuse("unknown section: ${node.name}", node.lineNo)
             // A file-level table named `source` is the dotted spelling, which the
             // parser hoists out of the row that wrote it and merges across every
@@ -81,16 +81,31 @@ private fun cellOf(kind: CellKind, nodes: List<TomlNode>): Cell {
 }
 
 /**
- * The rows under the `rows` array of tables.
+ * The rows under the `rows` array of tables, each with the lines of [body] its
+ * entry spans.
  *
  * An element's own name is the parser's literal `technical_node`, so an element
  * is recognised by being one rather than by what it is called. Any other child
  * of the section is a table somebody opened underneath it, which nests deeper
  * than a cell reads.
+ *
+ * An entry runs from its `[[rows]]` line to the line before the next one, or to
+ * the end of the body: in TOML everything after a header belongs to it until
+ * the next header, and a `[rows.source]` table under it is part of it. Blank
+ * lines at its end are the gap before the next entry and are left out.
  */
-private fun rowsOf(section: TomlTable): List<CellRow> = section.children.map { node ->
-    if (node !is TomlArrayOfTablesElement) refuse(NESTED, node.lineNo)
-    rowOf(node)
+private fun rowsOf(section: TomlTable, body: List<String>): List<CellRow> {
+    val elements = section.children.map { node ->
+        node as? TomlArrayOfTablesElement ?: refuse(NESTED, node.lineNo)
+    }
+    // The parser counts lines from one.
+    val starts = elements.map { it.lineNo - 1 }
+    return elements.mapIndexed { index, element ->
+        val start = starts[index]
+        var last = (starts.getOrNull(index + 1) ?: body.size) - 1
+        while (last > start && body[last].isBlank()) last--
+        rowOf(element).copy(lines = start..last)
+    }
 }
 
 /**

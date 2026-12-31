@@ -57,9 +57,11 @@ data class Item(val lines: IntRange, val children: List<Item>)
  * wrapper rather than a field on each variant, so a block stays comparable
  * without carrying a position nothing was testing.
  *
- * [items] is the top-level items of the list this block holds, empty for a block
- * that holds none. A list is one rendered block, so the boundaries inside it
- * come from the source rather than from a second parse of the same text.
+ * [items] is what a touch inside the block can resolve to below the block: the
+ * top-level items of the list a prose block holds, or the rows of a table, one
+ * leaf each. Empty for a block that answers only whole. A list is one rendered
+ * block, so the boundaries inside it come from the source rather than from a
+ * second parse of the same text.
  */
 data class Spanned(
     val block: MarkdownBlock,
@@ -140,7 +142,11 @@ fun markdownBlocks(source: String): List<Spanned> {
                 rows += cells(lines[cursor])
                 cursor++
             }
-            blocks += Spanned(MarkdownBlock.Table(cells(line), rows), index..cursor - 1)
+            // Rows are contiguous from the line after the separator, so a row's
+            // line is its position. The header and the separator are the
+            // table's alone: a touch on them takes the table whole.
+            val items = rows.indices.map { row -> (index + 2 + row).let { Item(it..it, emptyList()) } }
+            blocks += Spanned(MarkdownBlock.Table(cells(line), rows), index..cursor - 1, items)
             index = cursor
             continue
         }
