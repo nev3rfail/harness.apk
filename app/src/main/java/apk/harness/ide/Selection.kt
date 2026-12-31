@@ -103,10 +103,14 @@ fun Selection.label(lineOffset: Int?): String? {
  * unit is taken out by moving an edge. A unit at an edge moves that edge past
  * it. A unit with selected lines on both sides leaves the side that holds the
  * anchor: the anchor is one end of every range a tap makes, so the tap pulls the
- * free end back to before the unit, and the side above when there is no anchor.
- * A moved edge stops on a line [selectable] answers for, so a range never starts
- * or ends on a blank line between blocks or on a fence's marker, and a side
- * holding no such line is no side at all.
+ * free end back to before the unit. With no anchor, or an anchor the unit lies
+ * inside, the side above stays.
+ *
+ * A side keeps only what it holds of [units], the document's units, each whole:
+ * its edges move in to the first and last of them, and a side holding none is no
+ * side at all. So a range never starts or ends on a blank line between blocks,
+ * on a fence's marker, or on lines whose unit it holds only in part, such as a
+ * table's header without its rows. Null [units] takes every line as one.
  *
  * [anchor] is null after a restore, which brings a selection back without the
  * run of pointing that made it, and after a tap took the anchor's unit out. A
@@ -118,13 +122,13 @@ fun pointAt(
     selection: Selection?,
     target: Unit,
     anchoring: Boolean,
-    selectable: (Int) -> Boolean = { true },
+    units: List<IntRange>? = null,
 ): Selection? {
     val alone = Selection(path, target.lines.first, target.lines.last)
     if (anchoring) return alone
     if (selection != null && selection.holds(target)) {
-        val above = (selection.first until target.lines.first).trimmed(selectable)
-        val below = (target.lines.last + 1..selection.last).trimmed(selectable)
+        val above = (selection.first until target.lines.first).trimmed(units)
+        val below = (target.lines.last + 1..selection.last).trimmed(units)
         val kept = when {
             above == null -> below
             below == null -> above
@@ -138,24 +142,31 @@ fun pointAt(
     return Selection(path, span.first, span.last)
 }
 
-/** This range with each end moved in to a [selectable] line, or null when it holds none. */
-private fun IntRange.trimmed(selectable: (Int) -> Boolean): IntRange? {
-    val from = firstOrNull(selectable) ?: return null
-    return from..reversed().first(selectable)
+/** The hull of the [units] this range holds whole, or null when it holds none. */
+private fun IntRange.trimmed(units: List<IntRange>?): IntRange? {
+    if (isEmpty()) return null
+    if (units == null) return this
+    val held = units.filter { it.first >= first && it.last <= last }
+    if (held.isEmpty()) return null
+    return held.minOf { it.first }..held.maxOf { it.last }
 }
 
 /**
- * Whether a line of a document belongs to a unit a person can point at: any
- * line of a block, except a fence's own markers, which no touch can land on.
+ * The lines of every unit in a document a person can point at: each block taken
+ * whole, each list item with its subtree and each table or widget row, and each
+ * body line of a fence, whose markers no touch can land on.
  */
-fun selectableIn(blocks: List<Spanned>): (Int) -> Boolean {
-    val lines = blocks.map { spanned ->
-        val code = spanned.block as? MarkdownBlock.Code ?: return@map spanned.lines
+fun unitsIn(blocks: List<Spanned>): List<IntRange> = blocks.flatMap { spanned ->
+    val code = spanned.block as? MarkdownBlock.Code
+    if (code == null) {
+        listOf(spanned.lines) + spanned.items.flatMap { linesOf(it) }
+    } else {
         val body = spanned.lines.first + 1
-        body..minOf(body + bodyLineCount(code.text) - 1, spanned.lines.last)
+        (body..minOf(body + bodyLineCount(code.text) - 1, spanned.lines.last)).map { it..it }
     }
-    return { line -> lines.any { line in it } }
 }
+
+private fun linesOf(item: Item): List<IntRange> = listOf(item.lines) + item.children.flatMap { linesOf(it) }
 
 /** Whether [unit] is held whole by [selection], which is when it can stay the anchor. */
 fun Selection?.holds(unit: Unit): Boolean =

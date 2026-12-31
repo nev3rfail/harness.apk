@@ -51,7 +51,7 @@ import apk.harness.ide.Surface
 import apk.harness.ide.holds
 import apk.harness.ide.label
 import apk.harness.ide.pointAt
-import apk.harness.ide.selectableIn
+import apk.harness.ide.unitsIn
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.osmdroid.config.Configuration
@@ -350,7 +350,7 @@ private fun Prose(
         prepared = withContext(Dispatchers.Default) { prepare(document.markdown) }
     }
     val ready = prepared ?: return
-    val selectable = remember(ready) { selectableIn(ready.blocks) }
+    val units = remember(ready) { unitsIn(ready.blocks) }
     // Made once the pieces exist, so the position it starts at lands on a list
     // that has them, and kept for the file across new versions of it.
     val state = remember(document.path) { LazyListState(scroll.piece, scroll.offset) }
@@ -369,7 +369,7 @@ private fun Prose(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
         selected = selection?.let { it.first..it.last },
         onPoint = { unit, anchoring ->
-            val next = pointAt(document.path, anchor, selection, unit, anchoring, selectable)
+            val next = pointAt(document.path, anchor, selection, unit, anchoring, units)
             // A long press is where the anchor is dropped. An anchor the
             // selection no longer holds whole was taken out of it, and a tap
             // extending from it would put it back.

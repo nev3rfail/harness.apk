@@ -5,7 +5,9 @@ import apk.harness.ui.MarkdownBlock
 import apk.harness.ui.Spanned
 import apk.harness.ui.markdownBlocks
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SelectionTest {
@@ -290,42 +292,63 @@ class SelectionTest {
     }
 
     @Test
-    fun `a tap on a child of a selected parent takes the child out`() {
-        val parent = itemUnit(2, Item(4..6, listOf(Item(5..5, emptyList()), Item(6..6, emptyList()))))
-        val child = itemUnit(2, Item(6..6, emptyList()))
+    fun `a tap on a child of a selected parent leaves the other child`() {
+        val blocks = markdownBlocks("- p\n  - c1\n  - c2\n")
+        val parent = itemUnit(0, blocks[0].items[0])
+        val last = itemUnit(0, blocks[0].items[0].children[1])
+        // The parent's own line is held only with its whole subtree, so what is
+        // left is the child still selected on screen.
         assertEquals(
-            Selection("/doc.md", 4, 5),
-            pointAt("/doc.md", parent, Selection("/doc.md", 4, 6), child, anchoring = false),
+            Selection("/doc.md", 1, 1),
+            pointAt("/doc.md", parent, Selection("/doc.md", 0, 2), last, anchoring = false, unitsIn(blocks)),
+        )
+    }
+
+    @Test
+    fun `a tap on the first row of a selected table leaves the rows, not the header`() {
+        val blocks = markdownBlocks("| a | b |\n|---|---|\n| 1 | 2 |\n| 3 | 4 |\n| 5 | 6 |\n")
+        val table = unitOf(0, blocks[0])
+        val first = itemUnit(0, blocks[0].items[0])
+        assertEquals(
+            Selection("/doc.md", 3, 4),
+            pointAt("/doc.md", table, Selection("/doc.md", 0, 4), first, anchoring = false, unitsIn(blocks)),
         )
     }
 
     @Test
     fun `a moved edge skips the blank line between two paragraphs`() {
-        val doc = "a\nb\n\nc\nd\n"
-        val selectable = selectableIn(markdownBlocks(doc))
-        val first = unitOf(0, Spanned(MarkdownBlock.Prose("a\nb"), 0..1))
+        val blocks = markdownBlocks("a\nb\n\nc\nd\n")
+        val first = unitOf(0, blocks[0])
         assertEquals(
             Selection("/doc.md", 3, 4),
-            pointAt("/doc.md", first, Selection("/doc.md", 0, 4), first, anchoring = false, selectable),
+            pointAt("/doc.md", first, Selection("/doc.md", 0, 4), first, anchoring = false, unitsIn(blocks)),
         )
     }
 
     @Test
     fun `a side holding only a fence's marker is no side`() {
-        val doc = "```\nx\ny\n```\n"
-        val blocks = markdownBlocks(doc)
-        val selectable = selectableIn(blocks)
+        val blocks = markdownBlocks("```\nx\ny\n```\n")
         // The selection holds the opening marker and the first body line; the
         // line taken out leaves the marker alone, which nothing can point at.
         assertNull(
-            pointAt("/doc.md", null, Selection("/doc.md", 0, 1), fenceUnit(0, blocks[0], 0), anchoring = false, selectable),
+            pointAt("/doc.md", null, Selection("/doc.md", 0, 1), fenceUnit(0, blocks[0], 0), anchoring = false, unitsIn(blocks)),
         )
     }
 
     @Test
-    fun `the lines of a closed fence that answer are its body lines`() {
-        val selectable = selectableIn(markdownBlocks("```\nx\ny\n```\n"))
-        assertEquals(listOf(false, true, true, false), (0..3).map(selectable))
+    fun `the units of a closed fence are its body lines`() {
+        assertEquals(listOf(1..1, 2..2), unitsIn(markdownBlocks("```\nx\ny\n```\n")))
+    }
+
+    @Test
+    fun `the units of an unclosed fence run to the end of the document`() {
+        assertEquals(listOf(1..1, 2..2), unitsIn(markdownBlocks("```\nx\ny\n")))
+    }
+
+    @Test
+    fun `an empty fence has the one line its body lays out`() {
+        val blocks = markdownBlocks("```\n```\n")
+        assertEquals(listOf(fenceUnit(0, blocks[0], 0).lines), unitsIn(blocks))
     }
 
     @Test
@@ -340,9 +363,9 @@ class SelectionTest {
     @Test
     fun `an anchor is held only while the selection holds all of it`() {
         val parent = itemUnit(2, Item(4..6, emptyList()))
-        assert(Selection("/doc.md", 4, 6).holds(parent))
-        assert(!Selection("/doc.md", 4, 5).holds(parent))
-        assert(!(null as Selection?).holds(parent))
+        assertTrue(Selection("/doc.md", 4, 6).holds(parent))
+        assertFalse(Selection("/doc.md", 4, 5).holds(parent))
+        assertFalse((null as Selection?).holds(parent))
     }
 
     @Test
