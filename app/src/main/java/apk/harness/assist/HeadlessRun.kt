@@ -136,7 +136,9 @@ class HeadlessRun(
             val code = runInterruptible { started.waitFor() }
             // What the agent started goes with it; that also closes the pipes
             // a descendant holds.
-            if (process === started) signalGroup(android.os.Process.SIGNAL_KILL)
+            // The pid is read with the check, so it is never the next run's.
+            synchronized(this@HeadlessRun) { pid.takeIf { process === started } }
+                ?.let { signalGroup(it, android.os.Process.SIGNAL_KILL) }
             // A descendant still holding the pipes keeps a read blocked past the
             // exit; closing them ends it.
             if (withTimeoutOrNull(READ_WAIT) { reader.join(); errors.join() } == null) {
@@ -250,12 +252,12 @@ class HeadlessRun(
             // destroy() closes stdin too, so it runs on a coroutine of its own as well.
             StopAction.Terminate -> {
                 signalChildren(SIGTERM)
-                signalGroup(SIGTERM)
+                pid?.let { signalGroup(it, SIGTERM) }
                 Assistant.runs.launch { process?.destroy() }
             }
             StopAction.Kill -> {
                 signalChildren(android.os.Process.SIGNAL_KILL)
-                signalGroup(android.os.Process.SIGNAL_KILL)
+                pid?.let { signalGroup(it, android.os.Process.SIGNAL_KILL) }
                 killSurvivors()
                 Assistant.runs.launch { process?.let(::kill) }
             }
@@ -304,14 +306,13 @@ class HeadlessRun(
     }
 
     /**
-     * [signal] to the process group the started process leads (`setsid` in
-     * the launch), which holds every process the agent started that has not
-     * made a group of its own, reparented or not. The group outlives its
-     * leader while any member lives, so its id is not reused meanwhile. With
-     * no such group the signal finds nothing.
+     * [signal] to the process group [leader] leads (`setsid` in the launch),
+     * which holds every process the agent started that has not made a group of
+     * its own, reparented or not. The group outlives its leader while any
+     * member lives, so its id is not reused meanwhile. With no such group the
+     * signal finds nothing.
      */
-    private fun signalGroup(signal: Int) {
-        val leader = pid ?: return
+    private fun signalGroup(leader: Int, signal: Int) {
         runCatching { Os.kill(-leader, signal) }
     }
 
