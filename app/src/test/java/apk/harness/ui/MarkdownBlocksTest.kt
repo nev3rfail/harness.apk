@@ -54,6 +54,13 @@ class MarkdownBlocksTest {
     }
 
     @Test
+    fun `a table's items are its rows, one line each, and the header is none`() {
+        val table = markdownBlocks("Before.\n\n| a | b |\n| --- | --- |\n| 1 | 2 |\n| 3 | 4 |\n")[1]
+        assertEquals(2..5, table.lines)
+        assertEquals(listOf(Item(4..4, emptyList()), Item(5..5, emptyList())), table.items)
+    }
+
+    @Test
     fun `a pipe line without a separator under it is not a table`() {
         val blocks = markdownBlocks("| this is just text |\nand so is this\n")
         assertEquals(1, blocks.size)

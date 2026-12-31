@@ -164,6 +164,23 @@ class CellParserTest {
         }
     }
 
+    @Test
+    fun `a row knows the lines of its entry in the body`() {
+        // Body lines from zero: the first entry opens on line 4 and its last key,
+        // a source table written inline, is on line 10, with a blank line
+        // between it and the next entry. The last entry runs to the last line.
+        val rows = parseCell(CellKind.Map, MONTMARTRE).getOrThrow().rows
+        assertEquals(listOf(4..10, 12..17), rows.map { it.lines })
+    }
+
+    @Test
+    fun `a row's lines run past a source table under it and stop at trailing blanks`() {
+        val body = "columns = [\"a\"]\n[[rows]]\na = \"x\"\n[rows.source]\na = \"reasoned\"\n\n" +
+            "[[rows]]\na = \"y\"\n\n\n"
+        val rows = parseCell(CellKind.Table, body).getOrThrow().rows
+        assertEquals(listOf(1..4, 6..7), rows.map { it.lines })
+    }
+
     private companion object {
         val MONTMARTRE = """
             id = "montmartre"

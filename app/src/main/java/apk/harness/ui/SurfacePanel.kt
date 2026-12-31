@@ -6,12 +6,14 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -28,6 +30,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -47,6 +50,8 @@ import apk.harness.ide.Selection
 import apk.harness.ide.Surface
 import apk.harness.ide.label
 import apk.harness.ide.pointAt
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.osmdroid.config.Configuration
 import org.osmdroid.tileprovider.tilesource.TileSourceFactory
 import org.osmdroid.util.GeoPoint
@@ -83,8 +88,8 @@ fun SurfacePanel(
     onDecide: (Surface.Diff, DiffDecision) -> Unit,
     onDismiss: () -> Unit,
     onPark: (() -> Unit)?,
-    scroll: Int,
-    onScroll: (Int) -> Unit,
+    scroll: Scroll,
+    onScroll: (Scroll) -> Unit,
     selection: Selection?,
     onSelect: (Selection?) -> Unit,
     modifier: Modifier = Modifier,
@@ -312,51 +317,67 @@ private fun diffLines(old: List<String>, new: List<String>): List<DiffLine> {
     return result
 }
 
+/**
+ * Where a document's list was left: the first piece on screen, and how far it is
+ * scrolled past its top. What a lazy list restores to.
+ */
+data class Scroll(val piece: Int = 0, val offset: Int = 0)
+
 @Composable
 private fun Prose(
     document: Surface.Document,
     selection: Selection?,
     onSelect: (Selection?) -> Unit,
-    scroll: Int,
-    onScroll: (Int) -> Unit,
+    scroll: Scroll,
+    onScroll: (Scroll) -> Unit,
     openExternal: ((String) -> Unit)?,
 ) {
-    val state = rememberScrollState(initial = scroll)
-    // Reported once, as this goes away, because that is the only moment anything
-    // reads it. Following the scroll frame by frame would tell the caller the
-    // same number several hundred times to answer a question asked once.
-    val report by rememberUpdatedState(onScroll)
-    DisposableEffect(state) { onDispose { report(state.value) } }
-
     // The anchor is meaningful only while one run of pointing lasts, so it is
     // remembered here and goes when this composition does. A restored document
     // arrives with a selection and no anchor, and pointAt reads the selection's
     // own first line in its place.
     var anchor by remember(document.path) { mutableStateOf<apk.harness.ide.Unit?>(null) }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(state)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-    ) {
-        MarkdownDocument(
-            content = document.markdown,
-            selected = selection?.let { it.first..it.last },
-            onPoint = { unit, anchoring ->
-                val next = pointAt(document.path, anchor, selection, unit, anchoring)
-                // A long press is where the anchor is dropped, and a tap that
-                // dropped the selection ended the run of pointing it belonged to.
-                anchor = when {
-                    anchoring -> unit
-                    next == null -> null
-                    else -> anchor
-                }
-                onSelect(next)
-            },
-            openExternal = openExternal,
-        )
+    // Split and read off the main thread, once per version of the document. The
+    // body is empty until the first is done; a large document blocks nothing
+    // while it is. A new version of the same file keeps the last one on screen
+    // until it is ready, and another file starts empty, so a document replaced
+    // on screen never draws the one before it.
+    var prepared by remember(document.path) { mutableStateOf<Prepared?>(null) }
+    LaunchedEffect(document.path, document.markdown) {
+        prepared = withContext(Dispatchers.Default) { prepare(document.markdown) }
     }
+    val ready = prepared ?: return
+    // Made once the pieces exist, so the position it starts at lands on a list
+    // that has them, and kept for the file across new versions of it.
+    val state = remember(document.path) { LazyListState(scroll.piece, scroll.offset) }
+    // Reported once, as this goes away, because that is the only moment anything
+    // reads it. Following the scroll frame by frame would tell the caller the
+    // same position several hundred times to answer a question asked once.
+    val report by rememberUpdatedState(onScroll)
+    DisposableEffect(state) {
+        onDispose { report(Scroll(state.firstVisibleItemIndex, state.firstVisibleItemScrollOffset)) }
+    }
+
+    LazyMarkdownDocument(
+        prepared = ready,
+        state = state,
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        selected = selection?.let { it.first..it.last },
+        onPoint = { unit, anchoring ->
+            val next = pointAt(document.path, anchor, selection, unit, anchoring)
+            // A long press is where the anchor is dropped, and a tap that
+            // dropped the selection ended the run of pointing it belonged to.
+            anchor = when {
+                anchoring -> unit
+                next == null -> null
+                else -> anchor
+            }
+            onSelect(next)
+        },
+        openExternal = openExternal,
+    )
 }
 
 @Composable

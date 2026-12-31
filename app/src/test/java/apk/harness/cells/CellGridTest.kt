@@ -59,6 +59,17 @@ class CellGridTest {
     }
 
     @Test
+    fun `each drawn row carries its own lines in the order it is drawn`() {
+        val cell = table(columns = listOf("name"), sort = "name")
+        val rows = listOf(
+            row("name" to "Utrillo").copy(lines = 10..12),
+            row("name" to "Picasso").copy(lines = 4..8),
+        )
+
+        assertEquals(listOf(4..8, 10..12), gridOf(cell, rows).rowLines)
+    }
+
+    @Test
     fun `a row missing the sort column comes last`() {
         val cell = table(columns = listOf("name", "years"), sort = "years")
         val rows = listOf(row("name" to "Nobody"), row("name" to "Picasso", "years" to "1904"))

@@ -1,6 +1,7 @@
 package apk.harness.cells
 
 import apk.harness.ui.FileKind
+import apk.harness.ui.Item
 import apk.harness.ui.MarkdownBlock
 import apk.harness.ui.fileDocument
 import apk.harness.ui.markdownBlocks
@@ -34,6 +35,23 @@ class PromoteTest {
         val after = promoteCells(markdownBlocks(DOCUMENT))
             .blocks.filter { it.block is MarkdownBlock.Prose }
         assertEquals(before, after)
+    }
+
+    @Test
+    fun `a cell's rows carry document lines`() {
+        // The map fence opens on document line 4, so body line 4 is line 9.
+        val map = promoteCells(markdownBlocks(DOCUMENT)).blocks
+            .map { it.block }.filterIsInstance<MarkdownBlock.Widget>().first().cell
+        assertEquals(listOf(9..14), map.rows.map { it.lines })
+    }
+
+    @Test
+    fun `a table cell's items are the rows it draws and a map's are none`() {
+        val widgets = promoteCells(markdownBlocks(DOCUMENT)).blocks
+            .filter { it.block is MarkdownBlock.Widget }
+        assertEquals(emptyList<Item>(), widgets[0].items)
+        // The view draws the map's rows, so its items are the map's lines.
+        assertEquals(listOf(Item(9..14, emptyList())), widgets[1].items)
     }
 
     @Test
