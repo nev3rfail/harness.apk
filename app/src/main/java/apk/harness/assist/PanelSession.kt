@@ -446,6 +446,7 @@ class PanelSession(context: Context) :
             return
         }
         // A fresh task each time, so nothing an earlier request left behind answers for this one.
+        Log.i(TAG, "asking for the microphone")
         val started = runCatching {
             startAssistantActivity(
                 Intent(context, MicActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK),
@@ -456,6 +457,7 @@ class PanelSession(context: Context) :
             current.notice = MIC_NOT_ASKED
             return
         }
+        Log.i(TAG, "microphone activity started")
         micAsker = current
         Assistant.handOver(current)
         handingOver = true
