@@ -1,22 +1,26 @@
 --- a/ldso/dynlink.c
 +++ b/ldso/dynlink.c
-@@ -1862,10 +1862,18 @@
+@@ -1862,10 +1862,23 @@
  	} else {
  		int fd;
  		char *ldname = argv[0];
 +		char *program = libc.secure ? 0 : getenv("HARNESS_LOADER_PROGRAM");
  		size_t l = strlen(ldname);
  		if (l >= 3 && !strcmp(ldname+l-3, "ldd")) ldd_mode = 1;
--		argv++;
+ 		argv++;
 -		while (argv[0] && argv[0][0]=='-' && argv[0][1]=='-') {
 +		if (program && !*program) program = 0;
 +		if (program) {
 +			/* Named by the environment, the program runs in place of the
 +			 * loader: every argument is its own, and argv[0] stays the
-+			 * name the loader was run under. */
++			 * name the loader was run under. Run by a path with that same
++			 * program first, the loader takes it as the program, as a
++			 * loader without this reads it, so one invocation suits both.
++			 * A run under a tool's name (no '/') keeps every argument. */
 +			replace_argv0 = ldname;
-+			argv[0] = program;
-+		} else argv++;
++			if (!strchr(ldname, '/') || !argv[0] || strcmp(argv[0], program))
++				*--argv = program;
++		}
 +		while (!program && argv[0] && argv[0][0]=='-' && argv[0][1]=='-') {
  			char *opt = argv[0]+2;
  			*argv++ = (void *)-1;

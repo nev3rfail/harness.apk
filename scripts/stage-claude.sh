@@ -98,12 +98,12 @@ verify_loader() {
   done
 }
 
-# The loader carries the prefix inside it -- see the /etc patch below -- and the
-# program patch, so a cached one is only good for the prefix and the patch it
-# was built with.
+# The loader carries the prefix inside it -- see the /etc patch below -- and
+# this script's and the program patch's edits, so a cached one is only good for
+# the prefix and the two files it was built with.
 program_patch=$ROOT/scripts/musl-loader-program.patch
 stamp=$CACHE/$MUSL_ARCH/prefix
-build_key="$PREFIX $(sha256sum "$program_patch" | cut -d' ' -f1)"
+build_key="$PREFIX $(cat "$program_patch" "${BASH_SOURCE[0]}" | sha256sum | cut -d' ' -f1)"
 cached_loader() {
   [ -f "$CACHE/$MUSL_ARCH/$LOADER" ] && [ "$(cat "$stamp" 2>/dev/null)" = "$build_key" ]
 }
@@ -145,8 +145,10 @@ elif ! cached_loader; then
   # tool's name with the tool's flags (`exec -a ugrep <self> -G ...`), and
   # without the program in front. With HARNESS_LOADER_PROGRAM set, the loader
   # loads that program and hands it every argument and the name it was run
-  # under, so the executable Claude Code names behaves as Claude Code.
-  patch -p1 -d "$src" < "$program_patch" >/dev/null
+  # under, so the executable Claude Code names behaves as Claude Code. Run by a
+  # path with that same program first, the loader takes it as the program,
+  # which is how a loader without the patch reads it too.
+  patch -p1 -d "$src" < "$program_patch"
 
   # Android grants an app an allowlist of syscalls that omits the legacy calls
   # bionic never makes, and answers the rest with SECCOMP_RET_KILL_PROCESS. musl

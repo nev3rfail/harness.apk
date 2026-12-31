@@ -1,6 +1,7 @@
 #!/system/bin/sh
 # Which agent a tab runs, and with what. This file is yours: the app writes it
-# only when it is absent, so an edit stands and deleting it brings back this one.
+# when it is absent or still a copy the app shipped, so an edit stands and
+# deleting it brings back the shipped one.
 #
 # The agents themselves are app-owned scripts under ~/agents, rewritten on every
 # install. To run another agent, add a script and exec it here.

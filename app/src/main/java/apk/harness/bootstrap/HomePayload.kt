@@ -73,13 +73,15 @@ fun copyAssets(
  * A device holding one of these holds no edit of the operator's.
  */
 val SHIPPED_AGENT_SCRIPTS = setOf(
-    // These three ran the loader with the binary as its program and the
-    // updater switched off.
+    // These ran the loader with the binary as its program and the updater
+    // switched off.
+    "259881bffb8a2cea11d0a8bf7d17c29afd27ed7e14ac63bb1648decf90ad91ee",
     "badb454be2e45cb41d5eb537699ce1f2fe0c9c155f0c6442caac9b966e451377",
     "ef3209782b3c05f04d4d50827a411691b004356df965e61176a0504c6ba61904",
     "dd610089eedd0d4dcf80bc96e6f12156f25c2616beba4f0cb90155efb7d9f1d6",
-    // Runs ~/agents/claude.sh.
+    // These run ~/agents/claude.sh.
     "b96936cf72fc6701aaa3538e826c7a6e09c9189e37ed5b69ae0189c5cf7039c1",
+    "d9487ea89f785d26813428622b8cea038095427f94d8d183f72c16d988c16a45",
 )
 
 /**
@@ -94,11 +96,12 @@ val SHIPPED_AGENT_SCRIPTS = setOf(
  */
 fun stageOperatorScript(name: String, shipped: Set<String>, open: (String) -> InputStream, into: File) {
     val script = File(into, name)
-    if (!script.isFile || sha256(script) in shipped) {
-        open(name).use { input ->
-            script.outputStream().use { output -> input.copyTo(output) }
-        }
-    }
+    // A copy that is already the current one is not rewritten: a shell in
+    // another tab may be reading it.
+    val current = open(name).use { it.readBytes() }
+    val replace = !script.isFile ||
+        (sha256(script) in shipped && !script.readBytes().contentEquals(current))
+    if (replace) script.writeBytes(current)
     script.setExecutable(true, true)
 }
 

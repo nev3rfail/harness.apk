@@ -89,7 +89,7 @@ class HomePayloadTest {
     }
 
     @Test
-    fun `a script that is there is left byte for byte and made executable`() {
+    fun `an edited script is left byte for byte and made executable`() {
         val into = folder.newFolder()
         val script = File(into, "agent.sh").apply { writeText("edited on the device") }
         val bytes = script.readBytes()
@@ -109,6 +109,17 @@ class HomePayloadTest {
         stageOperatorScript("agent.sh", setOf(sha256OfText("an old shipped copy")), ::open, into)
 
         assertEquals("the invocation", script.readText())
+    }
+
+    @Test
+    fun `a script that is already the current copy is not written again`() {
+        val into = folder.newFolder()
+        val script = File(into, "agent.sh").apply { writeText("the invocation") }
+        script.setLastModified(1_000_000_000_000)
+
+        stageOperatorScript("agent.sh", setOf(sha256OfText("the invocation")), ::open, into)
+
+        assertEquals(1_000_000_000_000, script.lastModified())
     }
 
     @Test

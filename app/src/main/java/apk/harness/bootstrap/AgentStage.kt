@@ -44,7 +44,7 @@ class AgentStage(private val context: Context) {
     /**
      * Where Claude Code's own installer keeps it: a symlink into a directory of
      * versions, which its updater adds to and repoints. The app makes the first
-     * of these and nothing after.
+     * of these when there is none and leaves the link alone after.
      */
     val binary: File = File(home, ".local/bin/claude")
     private val versions: File = File(home, ".local/share/claude/versions")
@@ -81,20 +81,60 @@ class AgentStage(private val context: Context) {
      * Downloads the pinned version into Claude Code's own layout and stages
      * what runs it, reporting each phase to [onProgress].
      *
-     * Every step is repeatable. A verified binary is not fetched twice, the
-     * loader and the resolver are overwritten, and the operator's script is
-     * written only when absent -- so the answer to a failure is another call,
+     * A binary already at [binary] is the updater's and is left as it is: the
+     * call then stages only what runs it. Every step is repeatable. A verified
+     * binary is not fetched twice, the loader and the resolver are
+     * overwritten, and the operator's script is replaced only while it is a
+     * copy the app shipped -- so the answer to a failure is another call,
      * which is what the next launch makes.
      */
     fun install(onProgress: (BootstrapProgress) -> Unit) {
-        val platform = platformFor(abi) ?: error("no agent build for $abi")
         val loader = loader ?: error("no loader for $abi")
+        val fetched = if (binary.isFile) null else fetchBinary(onProgress)
 
+        onProgress(BootstrapProgress.StagingAgent)
+        stageLoader(loader)
+        configure()
+
+        // The launcher comes from the payload, and [isStaged] answers from it,
+        // so the payload has to land before the link says the agent is ready.
+        stageHome()
+
+        // Last, because it is what [isStaged] answers from: made before the
+        // rest, a run that failed halfway would report a staged agent.
+        if (fetched != null) {
+            binary.parentFile?.mkdirs()
+            binary.delete()
+            Os.symlink(fetched.absolutePath, binary.absolutePath)
+        }
+        File(stage, LEGACY_VERSION_NAME).delete()
+    }
+
+    /**
+     * Downloads and verifies the pinned version into [versions], or takes the
+     * binary staged before the layout moved.
+     */
+    private fun fetchBinary(onProgress: (BootstrapProgress) -> Unit): File {
+        // Its stamp was written after its checksum was verified, so a binary
+        // stamped with the pinned version moves in without the network.
+        val legacyStamp = File(stage, LEGACY_VERSION_NAME)
+        if (legacyBinary.isFile &&
+            legacyStamp.takeIf { it.isFile }?.readText()?.trim() == AGENT_VERSION
+        ) {
+            versions.mkdirs()
+            val moved = File(versions, AGENT_VERSION)
+            if (legacyBinary.renameTo(moved)) {
+                moved.setExecutable(true, false)
+                return moved
+            }
+        }
+
+        val platform = platformFor(abi) ?: error("no agent build for $abi")
         onProgress(BootstrapProgress.Resolving)
         val release = fetchRelease(AGENT_VERSION, platform)
 
-        // A binary staged before the layout moved is taken along rather than
-        // fetched again; the fetch below verifies it like any other.
+        // A binary staged before the layout moved with another stamp is taken
+        // along as well; the fetch below verifies it like any other.
         versions.mkdirs()
         if (legacyBinary.isFile) legacyBinary.renameTo(File(versions, AGENT_VERSION))
 
@@ -110,21 +150,7 @@ class AgentStage(private val context: Context) {
         // The installer's mode. Nothing executes the file directly -- the
         // loader runs it -- but the updater gives each version this bit.
         fetched.setExecutable(true, false)
-
-        onProgress(BootstrapProgress.StagingAgent)
-        stageLoader(loader)
-        configure()
-
-        // The launcher comes from the payload, and [isStaged] answers from it,
-        // so the payload has to land before the link says the agent is ready.
-        stageHome()
-
-        // Last, because it is what [isStaged] answers from: made before the
-        // rest, a run that failed halfway would report a staged agent.
-        binary.parentFile?.mkdirs()
-        binary.delete()
-        Os.symlink(fetched.absolutePath, binary.absolutePath)
-        File(stage, LEGACY_VERSION_NAME).delete()
+        return fetched
     }
 
     /**
@@ -157,7 +183,7 @@ class AgentStage(private val context: Context) {
 
         // Ahead of the guard, because a current stamp says the app's own
         // statements are staged and says nothing about a script the device
-        // deleted. One stat when it is there.
+        // deleted, or one still a copy the app shipped.
         stageOperatorScript(OPERATOR_SCRIPT, SHIPPED_AGENT_SCRIPTS, { context.assets.open(it) }, home)
 
         if (!payloadDue(payload, installed) && scripts.all { it.isFile }) return
@@ -195,7 +221,9 @@ class AgentStage(private val context: Context) {
         check(packaged.isFile) { "$LOADER_NAME is not in the native library directory" }
         val image = packaged.readBytes()
         retargetLoader(image, context.packageName)
-        val partial = File(destination.parentFile, "${destination.name}.tmp")
+        val directory = destination.parentFile!!.apply { mkdirs() }
+        // Unique, because an install and a session start may stage at once.
+        val partial = File.createTempFile(destination.name, ".tmp", directory)
         partial.writeBytes(image)
         partial.setExecutable(true, true)
         check(partial.renameTo(destination)) { "could not rename ${partial.name}" }
@@ -262,7 +290,7 @@ class AgentStage(private val context: Context) {
         // App-owned beside the launcher, in the same tree: the panel's run
         // (headless.sh, whose argument contract and first stderr line the panel
         // reads; HARNESS_HEADLESS_SCRIPT in launcher.local.sh names another),
-        // the shell handed to the agent, and what starts Claude Code.
+        // the tab's shell, and what starts Claude Code.
         val APP_SCRIPTS = listOf(LAUNCHER, "headless.sh", "shell.sh", "agents/claude.sh")
 
         // Operator-owned: which agent a tab runs is what a device is expected
