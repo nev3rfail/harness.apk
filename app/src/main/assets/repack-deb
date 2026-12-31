@@ -79,24 +79,33 @@ done
 real=$PREFIX/bin/dpkg.real
 [ -x "$real" ] || real=$PREFIX/bin/dpkg
 
+# A failure names the archive, so an install that stops says which package
+# stopped it. Called in a subshell, so the caller exits too.
+fail() {
+  echo "repack-deb: cannot rebuild $1" >&2
+  exit 1
+}
+
 work=${TMPDIR:-$PREFIX/tmp}/repack-deb.$$
 trap 'rm -rf "$work"' EXIT INT TERM
 mkdir -p "$work"
 
+# Every step that matters answers for itself: a caller testing the result runs
+# this where `set -e` is ignored.
 repack() {
   in=$1
   out=$work/$(basename "$in")
   d=$work/u
   rm -rf "$d"
-  dpkg-deb -R "$in" "$d"
+  dpkg-deb -R "$in" "$d" || return 1
 
   if [ -d "$d$OLD_ROOTFS" ]; then
-    mkdir -p "$(dirname "$d$rootfs")"
-    mv "$d$OLD_ROOTFS" "$d$rootfs"
+    mkdir -p "$(dirname "$d$rootfs")" || return 1
+    mv "$d$OLD_ROOTFS" "$d$rootfs" || return 1
     rmdir -p "$(dirname "$d$OLD_ROOTFS")" 2>/dev/null || true
   fi
 
-  find "$d" -type f -print0 | xargs -0 -r sed -i "$script"
+  find "$d" -type f -print0 | xargs -0 -r sed -i "$script" || return 1
 
   # Maintainer scripts arrive 0700 and dpkg-deb refuses anything outside
   # 0555..0775.
@@ -131,7 +140,7 @@ repack() {
   # Uncompressed: the archive is unpacked again seconds later by the dpkg this
   # script execs, and recompressing it with the repository's xz settings costs
   # more than everything else here put together.
-  dpkg-deb -b -Znone "$d" "$out" >/dev/null
+  dpkg-deb -b -Znone "$d" "$out" >/dev/null || return 1
   echo "$out"
 }
 
@@ -140,7 +149,8 @@ repack_dir() {
   mkdir -p "$out"
   # No `-type f`: apt fills that directory with links into its archive cache.
   for deb in $(find "$1" -name '*.deb' | sort); do
-    mv "$(repack "$deb")" "$out/"
+    repacked=$(repack "$deb") || fail "$deb"
+    mv "$repacked" "$out/" || fail "$deb"
   done
   echo "$out"
 }
@@ -156,12 +166,12 @@ recursive=
 while [ $i -lt $n ]; do
   a=$1; shift
   if [ -n "$recursive" ] && [ -d "$a" ]; then
-    a=$(repack_dir "$a")
+    a=$(repack_dir "$a") || exit 1
     recursive=
   else
     case $a in
       --recursive|-R) recursive=1 ;;
-      *.deb) [ -f "$a" ] && a=$(repack "$a") ;;
+      *.deb) if [ -f "$a" ]; then repacked=$(repack "$a") || fail "$a"; a=$repacked; fi ;;
     esac
   fi
   set -- "$@" "$a"
