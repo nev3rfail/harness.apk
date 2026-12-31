@@ -57,6 +57,7 @@ class WorkingTest {
         process(proc, 20, pgrp = 10, session = 10, tpgid = 10)
 
         assertEquals(listOf("t"), working(count(proc, listOf(record(20, "busy")))))
+        assertEquals(listOf("t"), working(count(proc, listOf(record(20, "shell")))))
         assertEquals(emptyList<String>(), working(count(proc, listOf(record(20, "idle")))))
         assertEquals(emptyList<String>(), working(count(proc, listOf(record(20, "waiting")))))
     }

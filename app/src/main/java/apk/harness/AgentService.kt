@@ -289,9 +289,14 @@ class AgentService : Service() {
         return Notification.Action.Builder(null, title, pending).build()
     }
 
+    /**
+     * [text] in red. The platform drops a colour span that covers a whole
+     * action title, so the span stops short of a trailing word joiner, which
+     * draws nothing.
+     */
     private fun red(text: String): CharSequence =
-        SpannableString(text).apply {
-            setSpan(ForegroundColorSpan(Color.RED), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        SpannableString(text + "\u2060").apply {
+            setSpan(ForegroundColorSpan(Color.RED), 0, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
 
     companion object {
