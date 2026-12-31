@@ -352,6 +352,7 @@ class ToolsTest {
         }
         location = LocationOutcome.Off
         assertTrue(call("get_location").text().startsWith("Location is off"))
+        assertEquals(List(errors.size + 1) { 30 }, located)
         located.clear()
 
         val refused = call("get_location", JSONObject().put("timeout_seconds", 0))

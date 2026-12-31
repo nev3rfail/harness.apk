@@ -63,7 +63,7 @@ private suspend fun ask(context: Context): LocationOutcome? {
     LocationPermissionActivity.waiter = waiter
     try {
         context.startActivity(
-            // A task of its own every time: a prompt an earlier call gave up on is cleared with its task.
+            // Its own task, cleared first: a prompt an earlier call gave up on goes with it.
             Intent(context, LocationPermissionActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK),
         )
@@ -83,8 +83,8 @@ private suspend fun ask(context: Context): LocationOutcome? {
 
 /**
  * The first fix any of [providers] gives, waiting as long as the caller's
- * timeout: a listener per provider (one listener asked again replaces its
- * earlier request), each removed when the first fix comes or the wait ends.
+ * timeout: a listener per provider, each removed when the first fix comes or
+ * the wait ends.
  * Null at once when no provider takes the request.
  *
  * Lint reads removeUpdates as needing the permission; it does not, and the
@@ -118,7 +118,7 @@ private suspend fun firstFix(manager: LocationManager, providers: List<String>):
                 synchronized(listeners) { listeners -= listener }
             }
         }
-        // A fix that came while later providers were still being asked left those registered.
+        // A fix that comes while later providers are still being asked leaves those registered.
         if (answered.get()) removeAll()
         waiting.invokeOnCancellation { removeAll() }
         if (synchronized(listeners) { listeners.isEmpty() } && answered.compareAndSet(false, true)) waiting.resume(null)
