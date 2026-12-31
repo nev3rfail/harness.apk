@@ -84,7 +84,8 @@ private fun fixJson(fix: Fix, fresh: Boolean): JSONObject = JSONObject()
     .put("age_seconds", fix.ageMillis / 1000)
     .put("fresh", fresh)
 
-private fun utc(millis: Long): String =
+/** [millis] as a UTC time, to the second. */
+fun utc(millis: Long): String =
     SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.ROOT)
         .apply { timeZone = TimeZone.getTimeZone("UTC") }
         .format(Date(millis))

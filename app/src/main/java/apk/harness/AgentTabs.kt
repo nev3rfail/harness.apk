@@ -5,6 +5,7 @@ import android.util.Log
 import apk.harness.agents.AgentBackend
 import apk.harness.agents.BACKENDS
 import apk.harness.agents.FollowState
+import apk.harness.agents.OpenTab
 import apk.harness.agents.PROVISIONAL_MS
 import apk.harness.agents.TabIdentity
 import apk.harness.agents.agentOf
@@ -63,6 +64,16 @@ data class AgentTab(
     /** When the operator last chose this tab or worked in it, as [SavedTab.usedAt] has it. */
     val usedAt: Long = 0L,
 )
+
+/**
+ * The tabs the chats drawer lists beside the history: every running tab, and
+ * every dormant one no running tab holds, since a conversation with a running
+ * tab is drawn by that tab and never twice.
+ */
+fun openTabsOf(open: List<AgentTab>, dormant: List<SavedTab>): List<OpenTab> =
+    open.map { OpenTab(it.sessionId, it.directory, it.label, it.backend.id) } +
+        dormant.filter { saved -> open.none { it.sessionId == saved.sessionId } }
+            .map { OpenTab(it.sessionId, File(it.directory), it.label, it.backend) }
 
 /**
  * The agents the app is running, and which of them is on screen.
