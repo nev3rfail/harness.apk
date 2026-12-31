@@ -4,59 +4,51 @@ import apk.harness.chats.Chat
 import apk.harness.chats.Project
 
 /**
- * One row of the chat tree.
+ * One row of the drawer's outer list: a project, or the box of chats an open
+ * project holds.
  *
- * The tree is two levels deep: a project at depth 0, its chats at depth 1. Both
- * carry the same four fields the file tree's rows carry, so one guide drawing
- * serves both drawers.
- *
- * [ancestorsContinue] is one entry per level above the row, outermost first,
- * saying whether that level has a sibling below it; [isLastSibling] says the
- * same of the row itself; [hasChildren] says the row below this one is inside
- * it, which is what the guide from a project into its chats is drawn from.
+ * A project and each chat carry the four fields the file tree's rows carry, so
+ * one guide drawing serves both drawers. [ancestorsContinue] is one entry per
+ * level above the row, outermost first, saying whether that level has a sibling
+ * below it; [isLastSibling] says the same of the row itself; [hasChildren] says
+ * the row below this one is inside it, which is what the guide from a project
+ * into its chats is drawn from.
  */
 sealed interface SessionRow {
     val id: String
-    val depth: Int
-    val ancestorsContinue: List<Boolean>
-    val isLastSibling: Boolean
-    val hasChildren: Boolean
 
     data class ProjectRow(
         val project: Project,
-        override val isLastSibling: Boolean,
-        override val hasChildren: Boolean,
+        val isLastSibling: Boolean,
+        val hasChildren: Boolean,
     ) : SessionRow {
         override val id: String get() = "p:" + project.key
-        override val depth: Int get() = 0
-        override val ancestorsContinue: List<Boolean> get() = emptyList()
-    }
-
-    data class ChatRow(
-        val project: Project,
-        val chat: Chat,
-        override val ancestorsContinue: List<Boolean>,
-        override val isLastSibling: Boolean,
-    ) : SessionRow {
-        override val id: String get() = "c:" + chat.transcript.path
-        override val depth: Int get() = 1
-        override val hasChildren: Boolean get() = false
+        val depth: Int get() = 0
+        val ancestorsContinue: List<Boolean> get() = emptyList()
     }
 
     /**
-     * The chats of an open project, as one row of the outer list: they are drawn
-     * in a box of their own that scrolls by itself, so the drawer scrolls
-     * projects and each box scrolls its chats.
+     * The chats of an open project, drawn in a box of their own: the drawer
+     * scrolls projects, and a box holding more chats than it shows scrolls its
+     * own.
      */
     data class ChatsRow(
         val project: Project,
         val chats: List<ChatRow>,
     ) : SessionRow {
         override val id: String get() = "b:" + project.key
-        override val depth: Int get() = 1
-        override val ancestorsContinue: List<Boolean> get() = chats.first().ancestorsContinue
-        override val isLastSibling: Boolean get() = true
-        override val hasChildren: Boolean get() = false
+    }
+
+    /** One chat, a row inside its project's box. */
+    data class ChatRow(
+        val project: Project,
+        val chat: Chat,
+        val ancestorsContinue: List<Boolean>,
+        val isLastSibling: Boolean,
+    ) {
+        val id: String get() = "c:" + chat.transcript.path
+        val depth: Int get() = 1
+        val hasChildren: Boolean get() = false
     }
 }
 
