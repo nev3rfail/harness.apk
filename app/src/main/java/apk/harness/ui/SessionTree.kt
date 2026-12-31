@@ -24,7 +24,6 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -33,18 +32,17 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import apk.harness.agents.RunningSession
@@ -144,11 +142,9 @@ fun SessionTree(
  * A project's chats in a box of their own.
  *
  * Up to [BOX_CHATS] chats are drawn at their natural height. More scroll inside
- * a box as tall as its first [BOX_CHATS] chats, each one line or two, as they
- * measured; a row not measured yet counts as [OneLineRow] or [TwoLineRow] by
- * its lines. The heights are kept with the box, so a box scrolled away and back
- * keeps its height. Only the rows in view are composed, and the box opens on
- * [current] when it holds it. A drag or a fling on the box
+ * a box as tall as its first [BOX_CHATS] chats, each one line or two, measured
+ * every pass; only the rows in view are composed. A box first drawn opens on
+ * [current] when it holds it, and afterwards keeps its own position. A drag or a fling on the box
  * scrolls it until its edge and then the drawer, as nested scrolling hands the
  * rest of a scroll to the list around it.
  */
@@ -156,41 +152,30 @@ fun SessionTree(
 private fun ChatBox(
     row: SessionRow.ChatsRow,
     current: String?,
-    entry: @Composable (SessionRow.ChatRow) -> Unit,
+    entry: @Composable (ChatRow) -> Unit,
 ) {
     if (row.chats.size <= BOX_CHATS) {
-        Column { row.chats.forEach { entry(it) } }
+        Column { row.chats.forEach { key(it.id) { entry(it) } } }
         return
     }
-    val density = LocalDensity.current
-    // The measured heights of the first chats, in pixels; 0 is not measured.
-    var firstHeights by rememberSaveable { mutableStateOf(IntArray(BOX_CHATS)) }
-    val height = with(density) {
-        (0 until BOX_CHATS).fold(0.dp) { sum, index ->
-            sum + when {
-                firstHeights[index] > 0 -> firstHeights[index].toDp()
-                row.chats[index].chat.lastLine != null -> TwoLineRow
-                else -> OneLineRow
-            }
-        }
-    }
     val list = rememberLazyListState(
-        initialFirstVisibleItemIndex = row.chats.indexOfFirst { it.chat.sessionId == current }.coerceAtLeast(0),
+        // Only a chat below the first ones moves the box off its top.
+        initialFirstVisibleItemIndex =
+            row.chats.indexOfFirst { it.chat.sessionId == current }.takeIf { it >= BOX_CHATS } ?: 0,
     )
-    LazyColumn(state = list, modifier = Modifier.fillMaxWidth().height(height)) {
-        itemsIndexed(row.chats, key = { _, chat -> chat.id }) { index, chat ->
-            val measure =
-                if (index < BOX_CHATS) {
-                    Modifier.onSizeChanged { size ->
-                        if (firstHeights[index] != size.height) {
-                            firstHeights = firstHeights.copyOf().also { it[index] = size.height }
-                        }
-                    }
-                } else {
-                    Modifier
-                }
-            Box(modifier = measure) { entry(chat) }
-        }
+    // The first chats are composed and measured but never placed, so the box
+    // takes their height whatever it shows, in the text size of the moment.
+    SubcomposeLayout(modifier = Modifier.fillMaxWidth()) { constraints ->
+        val loose = constraints.copy(minHeight = 0, maxHeight = Constraints.Infinity)
+        val height = subcompose(BoxSlot.Measure) {
+            row.chats.take(BOX_CHATS).forEach { key(it.id) { entry(it) } }
+        }.sumOf { it.measure(loose).height }
+        val box = subcompose(BoxSlot.List) {
+            LazyColumn(state = list, modifier = Modifier.fillMaxWidth()) {
+                items(row.chats, key = { it.id }) { chat -> entry(chat) }
+            }
+        }.map { it.measure(constraints.copy(minHeight = height, maxHeight = height)) }
+        layout(constraints.maxWidth, height) { box.forEach { it.place(0, 0) } }
     }
 }
 
@@ -222,11 +207,8 @@ private val RowPadding = 6.dp
 /** How many chats a project's box shows before it scrolls. */
 private const val BOX_CHATS = 5
 
-/** What a box counts a chat row of one line as until the row has measured. */
-private val OneLineRow = 36.dp
-
-/** What a box counts a chat row of two lines as until the row has measured. */
-private val TwoLineRow = 60.dp
+/** The two things a box composes: its first chats to measure, and its list. */
+private enum class BoxSlot { Measure, List }
 
 // The platform's minimum tap area, spent on width. A trailing control is this
 // wide and as tall as the row, which puts a finger's worth of target under a
@@ -340,7 +322,7 @@ private fun ProjectEntry(
 
 @Composable
 private fun ChatEntry(
-    row: SessionRow.ChatRow,
+    row: ChatRow,
     agent: RunningSession?,
     paused: Boolean,
     isCurrent: Boolean,

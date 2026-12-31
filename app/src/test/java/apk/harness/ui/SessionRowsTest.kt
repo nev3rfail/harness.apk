@@ -34,7 +34,7 @@ class SessionRowsTest {
     private fun flatRows(projects: List<Project>, expanded: Set<String>): List<Any> =
         sessionRows(projects, expanded).flatMap { if (it is SessionRow.ChatsRow) it.chats else listOf(it) }
 
-    private val Any.id: String get() = (this as? SessionRow)?.id ?: (this as SessionRow.ChatRow).id
+    private val Any.id: String get() = if (this is ChatRow) id else (this as SessionRow).id
 
     /** [n] chat names, so a long project fits in one expression. */
     private fun names(n: Int) = Array(n) { "chat-%02d".format(it) }
@@ -66,7 +66,7 @@ class SessionRowsTest {
         assertTrue(project.hasChildren)
         assertTrue(project.isLastSibling)
 
-        val chats = rows.drop(1).map { it as SessionRow.ChatRow }
+        val chats = rows.drop(1).map { it as ChatRow }
         assertEquals(listOf(1, 1, 1), chats.map { it.depth })
         // The only project, so nothing above a chat continues past it.
         assertEquals(listOf(false), chats[0].ancestorsContinue)
@@ -85,9 +85,9 @@ class SessionRowsTest {
 
         assertEquals(listOf("p:/one", chatId("a"), "p:/two", chatId("b")), rows.map { it.id })
         assertFalse((rows[0] as SessionRow.ProjectRow).isLastSibling)
-        assertEquals(listOf(true), (rows[1] as SessionRow.ChatRow).ancestorsContinue)
+        assertEquals(listOf(true), (rows[1] as ChatRow).ancestorsContinue)
         assertTrue((rows[2] as SessionRow.ProjectRow).isLastSibling)
-        assertEquals(listOf(false), (rows[3] as SessionRow.ChatRow).ancestorsContinue)
+        assertEquals(listOf(false), (rows[3] as ChatRow).ancestorsContinue)
     }
 
     @Test
@@ -98,7 +98,7 @@ class SessionRowsTest {
         )
 
         assertEquals(listOf("p:/one", chatId("a"), "p:/two"), rows.map { it.id })
-        assertEquals(listOf(true), (rows[1] as SessionRow.ChatRow).ancestorsContinue)
+        assertEquals(listOf(true), (rows[1] as ChatRow).ancestorsContinue)
         assertFalse((rows[2] as SessionRow.ProjectRow).hasChildren)
     }
 
@@ -128,7 +128,7 @@ class SessionRowsTest {
         val rows = flatRows(listOf(project("/one", *names(60))), setOf("/one"))
 
         assertEquals(61, rows.size)
-        val chats = rows.drop(1).map { it as SessionRow.ChatRow }
+        val chats = rows.drop(1).map { it as ChatRow }
         assertEquals(names(60).toList(), chats.map { it.chat.sessionId })
         assertTrue(chats.dropLast(1).none { it.isLastSibling })
         assertTrue(chats.last().isLastSibling)

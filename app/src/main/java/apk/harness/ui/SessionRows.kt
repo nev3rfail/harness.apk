@@ -38,18 +38,18 @@ sealed interface SessionRow {
     ) : SessionRow {
         override val id: String get() = "b:" + project.key
     }
+}
 
-    /** One chat, a row inside its project's box. */
-    data class ChatRow(
-        val project: Project,
-        val chat: Chat,
-        val ancestorsContinue: List<Boolean>,
-        val isLastSibling: Boolean,
-    ) {
-        val id: String get() = "c:" + chat.transcript.path
-        val depth: Int get() = 1
-        val hasChildren: Boolean get() = false
-    }
+/** One chat, a row inside its project's box. */
+data class ChatRow(
+    val project: Project,
+    val chat: Chat,
+    val ancestorsContinue: List<Boolean>,
+    val isLastSibling: Boolean,
+) {
+    val id: String get() = "c:" + chat.transcript.path
+    val depth: Int get() = 1
+    val hasChildren: Boolean get() = false
 }
 
 /**
@@ -78,7 +78,7 @@ fun sessionRows(
             )
             if (!open || project.chats.isEmpty()) return@forEachIndexed
             val chats = project.chats.mapIndexed { chatIndex, chat ->
-                SessionRow.ChatRow(
+                ChatRow(
                     project = project,
                     chat = chat,
                     ancestorsContinue = listOf(!isLast),
