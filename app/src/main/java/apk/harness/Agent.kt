@@ -154,7 +154,10 @@ class Agent(private val context: Context) {
         // prepare restores a launcher that went missing, so the check follows it.
         prepare(directory, trusted = true)
         check(stage.isStaged()) { "the agent is not staged" }
-        val launch = headlessLaunch(baseEnvironment(), stage.launcher, directory, backend.headlessScript, backend.ideVariables, arguments)
+        val launch = headlessLaunch(
+            baseEnvironment(), stage.launcher, directory, backend.headlessScript, backend.ideVariables, arguments,
+            setsid = File(SETSID).takeIf { it.canExecute() },
+        )
         return ProcessBuilder(launch.argv)
             .directory(launch.directory)
             .apply {
@@ -173,6 +176,9 @@ class Agent(private val context: Context) {
         /** A tab and the panel may prepare at once; both rewrite the same config files. */
         val PREPARE = Any()
         const val ANDROID_SHELL = "/system/bin/sh"
+
+        /** Toybox's, which puts a headless run in a process group of its own. */
+        const val SETSID = "/system/bin/setsid"
 
         /** The agent's own config file, in its home. `AgentStage` seeds it. */
         const val CONFIG_NAME = ".claude.json"

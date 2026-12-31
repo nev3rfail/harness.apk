@@ -20,6 +20,11 @@ data class HeadlessLaunch(
  * is refused rather than left to a shell that might expand it. A tab's own
  * variables are left out, the tab's name and the backend's [ideVariables]: the
  * run belongs to no tab and attaches to no editor.
+ *
+ * With [setsid], the launcher runs under it, so the run leads a session and a
+ * process group of its own, whose id is the started process's pid: a stop
+ * signals the group. `setsid` execs in place, so the pid stays the one
+ * `headless.sh` names.
  */
 fun headlessLaunch(
     environment: Map<String, String>,
@@ -28,6 +33,7 @@ fun headlessLaunch(
     script: String,
     ideVariables: Set<String>,
     arguments: List<String>,
+    setsid: File? = null,
 ): HeadlessLaunch {
     arguments.firstOrNull { it.isEmpty() || it.any { c -> c.isWhitespace() || c in GLOB } }?.let {
         throw IllegalArgumentException("the launcher splits arguments on whitespace and may expand globs: \"$it\"")
@@ -36,7 +42,7 @@ fun headlessLaunch(
         "HARNESS_HEADLESS_SCRIPT" to script,
         "HARNESS_AGENT_ARGS" to arguments.joinToString(" "),
     )
-    return HeadlessLaunch(listOf(ANDROID_SHELL, launcher.path), variables, directory)
+    return HeadlessLaunch(listOfNotNull(setsid?.path, ANDROID_SHELL, launcher.path), variables, directory)
 }
 
 private const val GLOB = "*?["

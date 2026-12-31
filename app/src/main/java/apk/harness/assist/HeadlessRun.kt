@@ -1,5 +1,6 @@
 package apk.harness.assist
 
+import android.system.Os
 import android.util.Log
 import apk.harness.Roster
 import apk.harness.agents.AgentBackend
@@ -121,8 +122,14 @@ class HeadlessRun(
             .getOrNull() ?: return null
         // A stop that began while this one was starting found nothing alive and
         // has finished; what it did not see is ended here.
+        // The pid is cleared with the switch, under the lock its readers and
+        // the reader that names it take, so a pid is only ever the current
+        // process's.
         val stopped = synchronized(this) {
-            if (stopping == null) process = started
+            if (stopping == null) {
+                process = started
+                pid = null
+            }
             stopping != null
         }
         if (stopped) {
@@ -133,6 +140,11 @@ class HeadlessRun(
         val errors = Assistant.runs.launch { drainErrors(started) }
         Assistant.runs.launch {
             val code = runInterruptible { started.waitFor() }
+            // What the agent started goes with it; that also closes the pipes
+            // a descendant holds.
+            // The pid is read with the check, so it is never the next run's.
+            synchronized(this@HeadlessRun) { pid.takeIf { process === started } }
+                ?.let { signalGroup(it, android.os.Process.SIGNAL_KILL) }
             // A descendant still holding the pipes keeps a read blocked past the
             // exit; closing them ends it.
             if (withTimeoutOrNull(READ_WAIT) { reader.join(); errors.join() } == null) {
@@ -178,7 +190,7 @@ class HeadlessRun(
             if (!named) {
                 named = true
                 pidOf(line)?.let {
-                    if (this.process === process) pid = it
+                    synchronized(this) { if (this.process === process) pid = it }
                     return@drain
                 }
             }
@@ -246,10 +258,12 @@ class HeadlessRun(
             // destroy() closes stdin too, so it runs on a coroutine of its own as well.
             StopAction.Terminate -> {
                 signalChildren(SIGTERM)
+                pid?.let { signalGroup(it, SIGTERM) }
                 Assistant.runs.launch { process?.destroy() }
             }
             StopAction.Kill -> {
                 signalChildren(android.os.Process.SIGNAL_KILL)
+                pid?.let { signalGroup(it, android.os.Process.SIGNAL_KILL) }
                 killSurvivors()
                 Assistant.runs.launch { process?.let(::kill) }
             }
@@ -295,6 +309,17 @@ class HeadlessRun(
         val named = pid.takeIf { process === target }
         if (named != null && target.alive) android.os.Process.sendSignal(named, android.os.Process.SIGNAL_KILL)
         else target.destroy()
+    }
+
+    /**
+     * [signal] to the process group [leader] leads (`setsid` in the launch),
+     * which holds every process the agent started that has not made a group of
+     * its own, reparented or not. The group outlives its leader while any
+     * member lives, so its id is not reused meanwhile. With no such group the
+     * signal finds nothing.
+     */
+    private fun signalGroup(leader: Int, signal: Int) {
+        runCatching { Os.kill(-leader, signal) }
     }
 
     /** Every descendant of the started process while it is alive, pid to start time. */

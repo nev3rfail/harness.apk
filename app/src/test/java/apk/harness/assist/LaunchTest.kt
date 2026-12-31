@@ -30,6 +30,13 @@ class LaunchTest {
     }
 
     @Test
+    fun `with setsid the launcher runs under it, leading a group of its own`() {
+        val setsid = File("/system/bin/setsid")
+        val launch = headlessLaunch(base, launcher, directory, "headless.sh", emptySet(), emptyList(), setsid)
+        assertEquals(listOf(setsid.path, "/system/bin/sh", launcher.path), launch.argv)
+    }
+
+    @Test
     fun `the launcher is told which script to run and with what`() {
         val environment = launch().environment
         assertEquals("headless.sh", environment["HARNESS_HEADLESS_SCRIPT"])
