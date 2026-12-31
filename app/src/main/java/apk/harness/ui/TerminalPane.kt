@@ -42,6 +42,7 @@ fun TerminalPane(
             GhosttyGLSurfaceView(context, maxScrollbackBytes = scrollbackBytes).also { created ->
                 onCreated(created)
                 created.onModifiersConsumed = onModifiersConsumed
+                created.secretEntry = session::secretEntry
                 created.setEventListener(object : TerminalEventListener {
                     override fun onSurfaceReady(cols: Int, rows: Int) {
                         if (session.isRunning.value) {
