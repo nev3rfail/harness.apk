@@ -143,10 +143,11 @@ fun SessionTree(
  *
  * Up to [BOX_CHATS] chats are drawn at their natural height. More scroll inside
  * a box as tall as its first [BOX_CHATS] chats, each one line or two, measured
- * every pass; only the rows in view are composed. A box first drawn opens on
- * [current] when it holds it, and afterwards keeps its own position. A drag or a fling on the box
- * scrolls it until its edge and then the drawer, as nested scrolling hands the
- * rest of a scroll to the list around it.
+ * every pass; only the rows in view are composed, and the first ones once more
+ * to measure. A box first drawn opens with [current] at its top when it lies
+ * below the first [BOX_CHATS], and afterwards keeps its own position. A drag
+ * or a fling on the box scrolls it until its edge and then the drawer, as
+ * nested scrolling hands the rest of a scroll to the list around it.
  */
 @Composable
 private fun ChatBox(
@@ -490,11 +491,21 @@ private fun Control(glyph: String, colour: Color, onClick: () -> Unit) {
  */
 @Composable
 private fun Dot(colour: Color, alpha: Float) {
+    Dot(colour) { alpha }
+}
+
+/**
+ * The marker, in [colour] at the alpha [alpha] answers when it is drawn. Read in
+ * the draw, so an alpha that changes every frame redraws the dot and recomposes
+ * nothing.
+ */
+@Composable
+private fun Dot(colour: Color, alpha: () -> Float) {
     Box(
         modifier = Modifier
             .size(DotSize)
             .drawBehind {
-                drawCircle(color = colour, alpha = alpha, radius = size.minDimension / 2f)
+                drawCircle(color = colour, alpha = alpha(), radius = size.minDimension / 2f)
             },
     )
 }
@@ -508,7 +519,7 @@ private fun Dot(colour: Color, alpha: Float) {
 @Composable
 private fun LiveDot() {
     val transition = rememberInfiniteTransition(label = "live")
-    val alpha by transition.animateFloat(
+    val alpha = transition.animateFloat(
         initialValue = DotFull,
         targetValue = DotDimmest,
         animationSpec = infiniteRepeatable(
@@ -518,7 +529,7 @@ private fun LiveDot() {
         label = "alpha",
     )
 
-    Dot(colour = LiveGreen, alpha = alpha)
+    Dot(colour = LiveGreen) { alpha.value }
 }
 
 // Bright enough to read against both themes' surfaces, which neither the
