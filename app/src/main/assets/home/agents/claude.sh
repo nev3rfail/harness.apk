@@ -31,10 +31,13 @@ export HARNESS_LOADER_PROGRAM="$HOME/.local/bin/claude"
 # and owned by the user or root, which nothing under /data/data is: /data/data
 # itself is system's. Given a path, it checks only the socket's own directory.
 # One socket per start, named for this script's pid, which no other running
-# start shares.
+# start shares; a file already at that path is a crashed start's, and goes.
+# The directory is made private whoever made it.
 sockets="${TMPDIR:-$HOME}/cc-socks"
-mkdir -p -m 700 "$sockets"
+mkdir -p "$sockets"
+chmod 700 "$sockets"
 socket="$sockets/$$.sock"
+rm -f "$socket"
 
 if [ -n "$HARNESS_SHIM" ]; then
     exec "$HARNESS_SHIM" "$HARNESS_LOADER" "$HARNESS_LOADER_PROGRAM" --messaging-socket-path "$socket" "$@"

@@ -158,6 +158,8 @@ elif ! cached_loader; then
   # from /etc otherwise.
   patch -p1 -d "$src" < "$loader_patch"
   sed -i "s|@STAGED_ETC@|$PREFIX/etc/|" "$src/src/stdio/fopen.c"
+  grep -q "\"$PREFIX/etc/\"" "$src/src/stdio/fopen.c" \
+    || { echo "the staged /etc prefix did not reach fopen.c" >&2; exit 1; }
 
   # Android grants an app an allowlist of syscalls that omits the legacy calls
   # bionic never makes, and answers the rest with SECCOMP_RET_KILL_PROCESS. musl

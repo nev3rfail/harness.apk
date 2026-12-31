@@ -116,7 +116,7 @@ release and both architectures. The app also writes `setdns.js`, a preload namin
 for an `agent.sh` of the operator's own that still points `BUN_OPTIONS` at it; releases
 after 2.1.246 ignore that variable's flags and warn as they start.
 
-Both loaders carry it, so libc's own opens do not depend on the tracer on either
+Both loaders carry the staged directory, so libc's own opens do not depend on the tracer on either
 architecture. The tracer's `/etc` redirect still covers what the runtime opens outside
 libc.
 

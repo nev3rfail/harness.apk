@@ -141,8 +141,8 @@ object ClaudeBackend : AgentBackend {
 /**
  * One roster record, or null when it names no session or no process.
  *
- * The desktop CLI adds `messagingSocketPath` for its cross-session channel and
- * the device CLI does not; both write everything read here.
+ * A record may carry `messagingSocketPath` for the session's cross-session
+ * channel, which nothing here reads; every record carries what is read here.
  */
 fun rosterEntry(record: JSONObject): RunningSession? {
     val sessionId = record.string("sessionId") ?: return null
