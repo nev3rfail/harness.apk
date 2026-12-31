@@ -22,7 +22,11 @@ import java.io.File
  *
  * It adds no thread of its own: the main thread initializes them, as it would
  * at the summon, only earlier, and for a class a worker thread would otherwise
- * initialize first, the main thread now does. It works only in the main
+ * initialize first, the main thread now does. As at any first use, the main
+ * thread can wait for a worker to finish a class it needs; the listed classes'
+ * static initializers form no cycle a worker enters from the other side, and
+ * the one that waits for the main thread (Compose's
+ * `DefaultChoreographerFrameClock`) is only reached on it. It works only in the main
  * thread's idle moments, at most [BUDGET_MS] per moment plus the class in hand,
  * and only while no window of the app is on screen, so the app's own frames and
  * input are not held up by it. It stops when a summon shows the panel in the
